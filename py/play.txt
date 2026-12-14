@@ -75,15 +75,18 @@ class PlayGame(ThemeGame):
         self.phase = ''
         self.log_on = True
 
-    def E(self, who, text, cls=''):
-        self.ev.append(dict(t=self.turn, who=who, text=text, cls=cls))
+    def E(self, who, text, cls='', c=None):
+        e = dict(t=self.turn, who=who, text=text, cls=cls)
+        if c is not None:
+            e['c'] = c.d.cid    # 画面で札の絵を出すため（裏向きのカードには付けない）
+        self.ev.append(e)
 
     def L(self, *a):
         if not a:
             return
         if a[0] in (0, 1) and len(a) >= 4 and a[1] in HOW_JA:
             p, how, c, pos = a[:4]
-            self.E(p, f"{nm(c)} を{HOW_JA[how]}（{'攻撃表示' if pos == 'ATK' else '守備表示'}）")
+            self.E(p, f"{nm(c)} を{HOW_JA[how]}（{'攻撃表示' if pos == 'ATK' else '守備表示'}）", '', c)
         elif a[0] in (0, 1) and len(a) >= 2 and a[1] == 'ninigi returns':
             self.E(a[0], "天孫ニニギがEXデッキへ戻り、墓地の朔夜・志乃・珠緒をデッキへ戻した")
         elif a[0] in (0, 1) and a[1:2] == ('saiki',):
@@ -148,7 +151,7 @@ class PlayGame(ThemeGame):
     # ---------------------------------------------------------- 召喚・破壊などの記録
     def destroy(self, c, by_cmp=False):
         where = '三点比較の敗北で' if by_cmp else ''
-        self.E(c.owner, f"{nm(c)} が{where}破壊された", 'bad')
+        self.E(c.owner, f"{nm(c)} が{where}破壊された", 'bad', c)
         prev = self._pend
         self._pend = (c, ('dz', c.d.cid))
         try:
@@ -157,7 +160,7 @@ class PlayGame(ThemeGame):
             self._pend = prev
 
     def release(self, c):
-        self.E(c.owner, f"{nm(c)} をリリース")
+        self.E(c.owner, f"{nm(c)} をリリース", '', c)
         return ThemeGame.release(self, c)
 
     def draw(self, p, n, mandatory=True):
@@ -301,7 +304,7 @@ class PlayGame(ThemeGame):
         ThemeGame.advance_phase(self, tpi)
         for q in self.P:
             for c in q.triumph[tri[q.idx]:]:
-                self.E(q.idx, f"{nm(c)} が勝って凱旋（場から離れた）", 'good')
+                self.E(q.idx, f"{nm(c)} が勝って凱旋（場から離れた）", 'good', c)
         self.after_adv(pos)
 
     def after_adv(self, pos):
@@ -347,7 +350,7 @@ class PlayGame(ThemeGame):
                 passes += 1
             else:
                 passes = 0
-                self.E(p.idx, f"{nm(best[0])} を発動：{self.window_label(p, *best, short=True)}", 'spell')
+                self.E(p.idx, f"{nm(best[0])} を発動：{self.window_label(p, *best, short=True)}", 'spell', best[0])
                 if not self.try_counter(p, *best):
                     self.apply_window(p, *best)
                 else:
@@ -545,7 +548,7 @@ def human_do(g, p, act):
     k = act[0]
     if k == 'ex':
         _, ex, combo = act
-        g.E(p.idx, f"レベル合計で {nm(ex)} を呼び出す", 'ex')
+        g.E(p.idx, f"レベル合計で {nm(ex)} を呼び出す", 'ex', ex)
         for m in combo:
             g.release(m)
         p.extra.remove(ex)
@@ -562,19 +565,19 @@ def human_do(g, p, act):
         p.hand.remove(c)
         c.set_turn = turn
         p.st.append(c)
-        g.E(p.idx, f"永続魔法 {nm(c)} を発動", 'spell')
+        g.E(p.idx, f"永続魔法 {nm(c)} を発動", 'spell', c)
     elif k == 'cont_use':
         c = act[1]
         ct = c.d.eff['cont']
         p.opt.add(('ct', c.d.cid))
-        g.E(p.idx, f"{nm(c)} の効果を使った", 'spell')
+        g.E(p.idx, f"{nm(c)} の効果を使った", 'spell', c)
         g.do_actions(p, ct['actions'], c)
     elif k == 'spell':
         c = act[1]
         p.opt.add(('name', c.d.cid))
         p.hand.remove(c)
         p.gy.append(c)
-        g.E(p.idx, f"魔法 {nm(c)} を発動", 'spell')
+        g.E(p.idx, f"魔法 {nm(c)} を発動", 'spell', c)
         g.do_actions(p, c.d.eff['actions'], c)
     elif k == 'ssh':
         c = act[1]
@@ -616,7 +619,7 @@ def human_do(g, p, act):
     elif k == 'flip':
         m = act[1]
         m.face_up, m.pos, m.pchg_turn = True, 'ATK', turn
-        g.E(p.idx, f"{nm(m)} を反転召喚")
+        g.E(p.idx, f"{nm(m)} を反転召喚", '', m)
         g.on_summon_triggers(p, m, 'flip', False)
     elif k == 'pos':
         m = act[1]
@@ -652,11 +655,11 @@ def cpu_main(g, p, phase, first_turn):
     for c in p.st:
         if c not in st0:
             if c.d.kind == 'spell' and c.d.sub in ('continuous', 'equip'):
-                g.E(p.idx, f"{nm(c)} を発動" + (f"（{nm(c.equipped_to)} に装備）" if c.equipped_to else ''), 'spell')
+                g.E(p.idx, f"{nm(c)} を発動" + (f"（{nm(c.equipped_to)} に装備）" if c.equipped_to else ''), 'spell', c)
             else:
                 g.E(p.idx, "魔法・罠を1枚伏せた")
     if p.fz is not None and p.fz is not fz0:
-        g.E(p.idx, f"フィールド魔法 {nm(p.fz)} を発動", 'spell')
+        g.E(p.idx, f"フィールド魔法 {nm(p.fz)} を発動", 'spell', p.fz)
     for m in p.monsters():
         if m.uid in pos0 and pos0[m.uid] != (m.pos, m.face_up):
             g.E(p.idx, f"{nm(m)} を{'攻撃' if m.pos == 'ATK' else '守備'}表示にした")
@@ -674,7 +677,7 @@ def main_step_hook(g, p, phase):
     if r and p.idx != HUMAN:
         for c in p.gy:
             if c not in gy0 and c in hand0 and c.d.kind == 'spell':
-                g.E(p.idx, f"魔法 {nm(c)} を発動", 'spell')
+                g.E(p.idx, f"魔法 {nm(c)} を発動", 'spell', c)
     return r
 
 
@@ -714,7 +717,7 @@ def resolve_attack(g, p, a, t):
     turn = g.turn
     if t is None:
         a.atk_turn = turn
-        g.E(p.idx, f"{nm(a)} で直接攻撃（ダメージはなし）")
+        g.E(p.idx, f"{nm(a)} で直接攻撃（ダメージはなし）", 'battle', a)
         if a.d.eff.get('on_direct_search') and ('ef', a.d.cid) not in p.opt:
             cand = [x for x in p.deck if x.d.family]
             if cand:
@@ -729,7 +732,7 @@ def resolve_attack(g, p, a, t):
     if not t.face_up:
         t.face_up = True
     av = battle_atk(a)
-    g.E(p.idx, f"{nm(a)}（攻{av}）が {nm(t)}（{'攻' + str(battle_atk(t)) if t.pos == 'ATK' else '守' + str(t.d.df)}）を攻撃", 'battle')
+    g.E(p.idx, f"{nm(a)}（攻{av}）が {nm(t)}（{'攻' + str(battle_atk(t)) if t.pos == 'ATK' else '守' + str(t.d.df)}）を攻撃", 'battle', a)
     dead = []
     if t.pos == 'ATK':
         tv = battle_atk(t)

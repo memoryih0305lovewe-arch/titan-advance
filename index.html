@@ -239,6 +239,22 @@ body.ingame #hdr{display:none}
   body.ingame.nohint #rot{display:none !important}
   body.ingame #rot{display:flex}
 }
+/* CPUの行動を1つずつ見せる */
+#play{position:absolute;top:0;bottom:0;left:calc(env(safe-area-inset-left) + var(--sl));right:calc(env(safe-area-inset-right) + var(--sr));z-index:45;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;background:rgba(0,0,0,.28)}
+#play[hidden]{display:none}
+#play .pb{display:flex;gap:12px;align-items:center;background:rgba(8,12,24,.96);border:2px solid #ff6b6b;border-radius:12px;padding:10px 14px;max-width:min(480px,92%);box-shadow:0 8px 24px rgba(0,0,0,.6);animation:pin .18s ease-out}
+#play .pb.me{border-color:#6fa8ff}#play .pb.res{border-color:#ffd76a}
+#play .pb.turn .tx{color:#ffd76a}
+#play .pk{position:relative;flex:0 0 auto;width:calc(var(--cw) * 1.05);height:calc(var(--ch) * 1.15)}
+#play .pk .k{font-size:clamp(10px,calc(var(--ch) * .21),15px)}
+#play .pw{font-size:11px;font-weight:800;color:#ff8f8f;margin-bottom:2px}
+#play .pb.me .pw{color:#9cc3ff}#play .pb.res .pw{color:#ffd76a}
+#play .tx{font-size:15px;font-weight:700;line-height:1.4;color:#fff}
+#play .ph{font-size:11px;color:#cfd8ee;background:rgba(0,0,0,.5);border-radius:10px;padding:2px 10px}
+#play .pskip{position:absolute;right:8px;top:8px;min-height:32px;border-radius:16px;border:1px solid rgba(255,255,255,.4);background:rgba(10,16,32,.85);padding:0 12px;font-size:11.5px}
+@keyframes pin{from{transform:scale(.92);opacity:.3}to{transform:none;opacity:1}}
+.cmpt .rr td{font-weight:800}.cmpt .rr .me{color:#9cc3ff}.cmpt .rr .op{color:#ff8f8f}
+@media (orientation:portrait){#play{left:0;right:0}}
 .pile.can{box-shadow:0 0 0 2px #45e0ff,0 0 10px rgba(69,224,255,.6)}
 
 </style>
@@ -297,6 +313,7 @@ body.ingame #hdr{display:none}
   </div>
   <div id="detail" hidden></div>
   <div id="sheet" hidden></div>
+  <div id="play" hidden></div>
 </div>
 <div id="rot">スマホを横向きにすると遊びやすいです。<button id="rotok">このまま</button></div>
 <div id="modal"><div class="box" id="mbox"></div></div>
@@ -312,7 +329,8 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const IT={ATK:'攻撃力',DEF:'守備力',LV:'レベル'};
 const ITS={ATK:'攻',DEF:'守',LV:'Lv'};
-let py=null,TX={},G=null,cur=null,declSel=null,seenCmp=null;
+let py=null,TX={},G=null,cur=null,declSel=null,seenEv=null;
+let playQ=[],playT=null,playN=0,playI=0,playTok=0,cmpOpen=false;
 const KEY='titan-play-v1';
 function save(){try{localStorage.setItem(KEY,JSON.stringify(G))}catch(e){}}
 function loadSaved(){try{return JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){return null}}
@@ -406,7 +424,7 @@ async function boot(){
 function newGame(){
   const f=$('#firstp').value;
   G={seed:Math.floor(Math.random()*1e9),choices:[],deck:$('#mydeck').value,opp:$('#opp').value,first:f==='r'?null:+f};
-  seenCmp=0;save();go();
+  seenEv=0;save();go();
 }
 function step(){
   const fn=py.globals.get('play').run;
@@ -416,6 +434,7 @@ function step(){
 }
 function go(){
   $('#start').hidden=true;$('#game').hidden=false;document.body.classList.add('ingame');
+  stopPlay();
   try{cur=step()}catch(e){
     $('#sheet').className='';$('#sheet').hidden=false;
     $('#sheet').innerHTML='<div class="err" style="color:#ff9a9a">処理でエラーが出ました。右の「戻す」で直前に戻れます。\n'+esc(String(e.message||e).slice(-600))+'</div>';
@@ -425,19 +444,42 @@ function go(){
   autoSkip=null;
   declSel=null;selU=null;mode=null;sheetMin=false;pickSel=null;winSel=null;$('#detail').hidden=true;
   render();
-  const n=cmpCount();const showC=seenCmp!==null&&n>seenCmp;seenCmp=n;
-  if(showC)showCmp();else if(!cur.q)showEnd();
+  // 前回から増えた出来事のうち、CPUの行動と結果を1つずつ見せる
+  const n=cur.ev.length,from=seenEv;seenEv=n;
+  const q=[];
+  if(from!==null&&n>from)for(let i=from;i<n;i++){const e=cur.ev[i];if(e.cls==='cmp')q.push({cmpAt:i});else if(playable(e))q.push(e)}
+  if(q.some(x=>x.cmpAt!=null||x.who===1))startPlay(q);else if(!cur.q)showEnd();
 }
+// ---- CPUの行動を1つずつ見せる
+function playable(e){return !!e.text&&(e.cls==='turn'||e.who===1||e.cls==='titan'||e.cls==='good'||e.cls==='bad')}
+function stopPlay(){clearTimeout(playT);playQ=[];playTok++;cmpOpen=false;const el=$('#play');if(el)el.hidden=true}
+function startPlay(q){playQ=q;playN=q.filter(x=>x.cmpAt==null).length;playI=0;nextPlay()}
+function nextPlay(){
+  clearTimeout(playT);const el=$('#play');
+  const x=playQ.shift();
+  if(!x){el.hidden=true;if(cur&&!cur.q)showEnd();return}
+  if(x.cmpAt!=null){el.hidden=true;showCmp(x.cmpAt);return}
+  playI++;
+  const side=x.cls==='turn'?'res':x.who===1?'op':x.who===0?'me':'res';
+  const lab=x.cls==='turn'?'':x.cls==='titan'?(x.who===1?'CPUのタイタン':'あなたのタイタン'):x.who===1?'CPU':x.who===0?'あなた':'';
+  const pic=x.c&&TX[x.c]?`<div class="kw pk">${cardFace(fromTX(x.c))}</div>`:'';
+  el.innerHTML=`<div class="pb ${side}${x.cls==='turn'?' turn':''}">${pic}<div class="pt">${lab?`<div class="pw">${lab}</div>`:''}<div class="tx">${esc(x.text)}</div></div></div><div class="ph">${playI} / ${playN}　画面をタップで次へ</div><button class="pskip" id="pskip">最後までとばす</button>`;
+  el.hidden=false;
+  playT=setTimeout(nextPlay,x.cls==='turn'?1000:1600);
+}
+function skipPlay(){clearTimeout(playT);const cm=playQ.filter(x=>x.cmpAt!=null).pop();playQ=cm?[cm]:[];nextPlay()}
 function cmpCount(){return cur.ev.filter(e=>e.cls==='cmp').length}
-function showCmp(){
-  const ev=cur.ev;let i=ev.length-1;while(i>=0&&ev[i].cls!=='cmp')i--;
+function showCmp(at){
+  const ev=cur.ev;let i=at!=null?at:ev.length-1;while(i>=0&&ev[i].cls!=='cmp')i--;
   if(i<0)return;
   const c=ev[i].cmp,moves=[];
-  for(let j=i+1;j<ev.length;j++){if(ev[j].cls==='cmp'||ev[j].cls==='turn')break;if(ev[j].cls==='titan')moves.push(ev[j])}
+  for(let j=i+1;j<ev.length;j++){if(ev[j].cls==='cmp'||ev[j].cls==='turn')break;if(ev[j].cls==='titan'||ev[j].cls==='good')moves.push(ev[j])}
   let wins=[0,0];
   for(let k=0;k<3;k++){const a=c.sums[0][k],b=c.sums[1][k];if(a>b)wins[0]++;else if(b>a)wins[1]++}
-  const res=moves.length?moves.map(m=>`<div class="res ${m.who===0?'me':'op'}">${m.who===0?'あなた':'CPU'}の${esc(m.text)}</div>`).join(''):'<div class="res">どちらのタイタンも進みませんでした</div>';
-  showModal(`<h3>三点比較の結果</h3><div class="st">勝った項目　あなた ${wins[0]}・CPU ${wins[1]}</div>${cmpTable(c)}${res}<button class="yb" style="width:100%;max-width:none;margin-top:10px" id="cmpgo">${cur.q?'続ける':'結果へ'}</button>`,'dark big',true);
+  const tm=moves.filter(m=>m.cls==='titan'),gd=moves.filter(m=>m.cls==='good');
+  const res=(tm.length?tm.map(m=>`<div class="res ${m.who===0?'me':'op'}">${m.who===0?'あなた':'CPU'}の${esc(m.text)}</div>`).join(''):'<div class="res">どちらのタイタンも進みませんでした</div>')+(gd.length?`<div class="st">凱旋：${gd.map(m=>esc((m.who===0?'あなたの':'CPUの')+m.text.replace(' が勝って凱旋（場から離れた）',''))).join('、')}</div>`:'');
+  showModal(`<h3>三点比較の結果</h3><div class="st">勝った項目　あなた ${wins[0]}・CPU ${wins[1]}</div>${cmpTable(c)}${res}<button class="yb" style="width:100%;max-width:none;margin-top:10px" id="cmpgo">${cur.q||playQ.length?'続ける':'結果へ'}</button>`,'dark big',true);
+  cmpOpen=true;
 }
 function choose(k){G.choices.push(k);save();go()}
 function undo(){
@@ -667,6 +709,7 @@ function cmpTable(c){
     }
     h+='</tr>';
   }
+  h+=`<tr class="rr"><td>勝ち</td>${[0,1,2].map(i=>{const a=c.sums[0][i],b=c.sums[1][i];return `<td class="${a>b?'me':b>a?'op':''}">${a>b?'あなた':b>a?'CPU':'引き分け'}</td>`}).join('')}</tr>`;
   return h+'</table>';
 }
 function declHTML(q){
@@ -697,7 +740,7 @@ function showModal(html,cls,mid){
   $('#mbox').className='box '+(cls||'dark');$('#mbox').innerHTML=html;
   $('#modal').classList.toggle('mid',!!mid);$('#modal').classList.add('on');
 }
-function closeModal(){$('#modal').classList.remove('on')}
+function closeModal(){$('#modal').classList.remove('on');if(cmpOpen){cmpOpen=false;nextPlay()}}
 function showEnd(){
   const r=cur.result,w=r.winner;
   const word=w===0?'勝利':w===1?'敗北':'引き分け';
@@ -747,10 +790,12 @@ document.addEventListener('click',e=>{
   const t=e.target;
   if(t.id==='modal'){closeModal();return}
   const b=t.closest('button');
+  if(b&&b.id==='pskip'){skipPlay();return}
+  if(t.closest('#play')){nextPlay();return}
   if(b){
     if(b.id==='mclose'){closeModal();return}
     if(b.id==='startbtn'){newGame();return}
-    if(b.id==='resume'){G=loadSaved();seenCmp=null;go();return}
+    if(b.id==='resume'){G=loadSaved();seenEv=null;go();return}
     if(b.id==='rotok'){document.body.classList.add('nohint');return}
     if(!cur&&!$('#start').hidden)return;
     if(b.id==='undo'){closeModal();undo();return}
@@ -760,7 +805,7 @@ document.addEventListener('click',e=>{
     if(b.id==='retry'){closeModal();newGame();return}
     if(b.id==='endok'){closeModal();toStart();return}
     if(b.id==='showend'){showEnd();return}
-    if(b.id==='cmpgo'){closeModal();if(!cur.q)showEnd();return}
+    if(b.id==='cmpgo'){closeModal();return}
     if(b.id==='bLog'){showLog();return}
     if(b.id==='bHelp'){showHelp();return}
     if(b.id==='bAll'){if(freeTurn()){mode={t:'all'};hideDetail()}else sheetMin=false;render();return}
@@ -787,6 +832,7 @@ document.addEventListener('click',e=>{
   if(k&&k.closest('#field')){onCard(+k.dataset.u,k.dataset.c);return}
 });
 function toStart(){
+  stopPlay();
   $('#game').hidden=true;document.body.classList.remove('ingame');$('#start').hidden=false;
   $('#resume').hidden=!(G&&G.choices.length&&cur&&cur.q);closeModal();
 }
