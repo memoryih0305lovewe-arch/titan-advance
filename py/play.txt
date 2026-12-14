@@ -1,0 +1,956 @@
+# -*- coding: utf-8 -*-
+"""TITAN ADVANCE 対戦ページ用：人（プレイヤー0）が選ぶ層
+シミュのエンジン（engine.py・ext.py）はそのまま使い、CPUが選んでいた所だけを人の選択に置き換える。
+選択は「最初から同じシードで再生し、記録した選択を順に使う」方式。足りなくなったら NeedInput で止まる。
+"""
+import itertools, json
+import numpy as np
+import engine
+import ext
+import ext2  # カードプールの効果（英雄譚など）。ext の関数を差し替えるので先に読む
+import themes
+import poolbase
+import pool4  # noqa  英雄譚
+from engine import Card, GameOver, IX, ITEMS, pref_pos, battle_atk, magatama, mval
+from ext2 import PoolGame as ThemeGame
+from ext import cond_ok, trib_need, lv_fits, match, tval, act_useful
+from cards import DECKS, CardDef
+
+ITEM_JA = {'ATK': '攻撃力', 'DEF': '守備力', 'LV': 'レベル'}
+HOW_JA = {'normal': '召喚', 'tribute': 'アドバンス召喚', 'special': '特殊召喚', 'flip': '反転召喚'}
+
+
+class NeedInput(Exception):
+    def __init__(self, q):
+        self.q = q
+
+
+class Ctl:
+    def __init__(self, choices):
+        self.choices = list(choices)
+        self.i = 0
+
+    def ask(self, q):
+        if self.i < len(self.choices):
+            c = self.choices[self.i]
+            self.i += 1
+            return c
+        raise NeedInput(q)
+
+
+CTL = None
+HUMAN = 0
+
+
+def ask(kind, prompt, options, **extra):
+    """options: [(key, label)]。返り値は key（文字列）"""
+    def od(o):
+        r = dict(k=o[0], t=o[1])
+        for key, v in zip(('u', 'c', 'u2'), o[2:]):
+            if v is not None:
+                r[key] = v
+        return r
+    q = dict(kind=kind, prompt=prompt, options=[od(o) for o in options], **extra)
+    c = CTL.ask(q)
+    keys = [o[0] for o in options]
+    if kind == 'decl':
+        return c
+    if c not in keys:
+        raise ValueError('選択が合わない: %r %r' % (c, keys))
+    return c
+
+
+def nm(c):
+    return c.d.name
+
+
+# ====================================================================== ゲーム
+class PlayGame(ThemeGame):
+    def __init__(self, *a, **k):
+        ThemeGame.__init__(self, *a, **k)
+        self.ev = []        # 画面に出す出来事
+        self.phase = ''
+        self.log_on = True
+
+    def E(self, who, text, cls=''):
+        self.ev.append(dict(t=self.turn, who=who, text=text, cls=cls))
+
+    def L(self, *a):
+        if not a:
+            return
+        if a[0] in (0, 1) and len(a) >= 4 and a[1] in HOW_JA:
+            p, how, c, pos = a[:4]
+            self.E(p, f"{nm(c)} を{HOW_JA[how]}（{'攻撃表示' if pos == 'ATK' else '守備表示'}）")
+        elif a[0] in (0, 1) and len(a) >= 2 and a[1] == 'ninigi returns':
+            self.E(a[0], "天孫ニニギがEXデッキへ戻り、墓地の朔夜・志乃・珠緒をデッキへ戻した")
+        elif a[0] in (0, 1) and a[1:2] == ('saiki',):
+            self.E(a[0], "神器化身の再起：墓地・除外をデッキへ戻して2枚ドロー")
+
+    # ---------------------------------------------------------- 召喚・破壊などの記録
+    def destroy(self, c, by_cmp=False):
+        where = '三点比較の敗北で' if by_cmp else ''
+        self.E(c.owner, f"{nm(c)} が{where}破壊された", 'bad')
+        return ThemeGame.destroy(self, c, by_cmp)
+
+    def release(self, c):
+        self.E(c.owner, f"{nm(c)} をリリース")
+        return ThemeGame.release(self, c)
+
+    def draw(self, p, n, mandatory=True):
+        before = len(p.hand)
+        ThemeGame.draw(self, p, n, mandatory)
+        got = len(p.hand) - before
+        if got and self.turn > 0:
+            self.E(p.idx, f"{got}枚ドロー" + (f"（{', '.join(nm(x) for x in p.hand[-got:])}）" if p.idx == HUMAN else ''))
+
+    def do_action(self, p, a, src):
+        k = a[0]
+        o = self.P[1 - p.idx]
+        if p.idx == HUMAN and k in ('search', 'ss', 'gy_to_hand', 'destroy_opp', 'discard_draw'):
+            return self.human_action(p, a, src)
+        before = (len(p.hand), list(p.hand))
+        ThemeGame.do_action(self, p, a, src)
+        if k in ('search', 'gy_to_hand', 'look_pick', 'reveal_monster') and len(p.hand) > before[0]:
+            got = [x for x in p.hand if x not in before[1]]
+            if p.idx == HUMAN:
+                self.E(p.idx, f"{', '.join(nm(x) for x in got)} を手札に加えた")
+            else:
+                self.E(p.idx, f"{', '.join(nm(x) for x in got)} を手札に加えた（公開）")
+
+    def pick_one(self, p, cands, prompt, src_name=''):
+        """cands: [(card, ...)] から1つ。名前が1種類なら聞かない"""
+        names = []
+        for t in cands:
+            n = nm(t[0])
+            if n not in names:
+                names.append(n)
+        if len(names) == 1:
+            return cands[0]
+        first = {}
+        for t in cands:
+            first.setdefault(nm(t[0]), t[0])
+        ch = ask('pick', prompt, [(str(i), n, first[n].uid, first[n].d.cid) for i, n in enumerate(names)], src=src_name)
+        want = names[int(ch)]
+        return next(t for t in cands if nm(t[0]) == want)
+
+    def human_action(self, p, a, src):
+        k = a[0]
+        o = self.P[1 - p.idx]
+        sn = nm(src) if src is not None else ''
+        if k == 'ss':
+            _, where, f, n = a
+            for _ in range(n):
+                if self.free_mz(p) == 0:
+                    return
+                pools = {'hand': [p.hand], 'deck': [p.deck], 'gy': [p.gy], 'hand_gy': [p.hand, p.gy]}[where]
+                cand = [(x, pl) for pl in pools for x in pl if x.d.kind == 'monster' and match(x, f, src) and x is not src]
+                if not cand:
+                    return
+                cand.sort(key=lambda t: -engine.mval(t[0], p.prm))
+                x, pl = self.pick_one(p, cand, f"{sn}：特殊召喚するモンスターを選んでください", sn)
+                self.summon(p, x, 'special', pref_pos(x), pl)
+                if pl is p.deck:
+                    self.shuffle(p)
+        elif k == 'search':
+            _, f, n = a
+            for _ in range(n):
+                cand = [(x,) for x in p.deck if match(x, f, src)]
+                if not cand:
+                    return
+                cand.sort(key=lambda t: -tval(self, p, t[0]))
+                (x,) = self.pick_one(p, cand, f"{sn}：デッキから手札に加えるカードを選んでください", sn)
+                p.deck.remove(x)
+                p.hand.append(x)
+                self.shuffle(p)
+                self.E(p.idx, f"{nm(x)} をデッキから手札に加えた")
+        elif k == 'gy_to_hand':
+            _, f, n = a
+            for _ in range(n):
+                cand = [(x,) for x in p.gy if match(x, f, src) and x is not src]
+                if not cand:
+                    return
+                (x,) = self.pick_one(p, cand, f"{sn}：墓地から手札に加えるカードを選んでください", sn)
+                p.gy.remove(x)
+                p.hand.append(x)
+                self.E(p.idx, f"{nm(x)} を墓地から手札に加えた")
+        elif k == 'destroy_opp':
+            tg = [(m,) for m in o.monsters() if not self.protected(m)]
+            if tg:
+                if len(tg) == 1:
+                    x = tg[0][0]
+                else:
+                    ch = ask('pick', f"{sn}：破壊する相手モンスターを選んでください",
+                             [(str(i), nm(t[0]), t[0].uid, t[0].d.cid) for i, t in enumerate(tg)], src=sn)
+                    x = tg[int(ch)][0]
+                self.destroy(x)
+                self.use(p.idx, 'removal')
+        elif k == 'discard_draw':
+            self.draw(p, a[1], mandatory=False)
+            if p.hand:
+                ch = ask('pick', f"{sn}：墓地へ送る手札を1枚選んでください",
+                         [(str(i), nm(x), x.uid, x.d.cid) for i, x in enumerate(p.hand)], src=sn)
+                x = p.hand[int(ch)]
+                p.hand.remove(x)
+                p.gy.append(x)
+                self.E(p.idx, f"{nm(x)} を手札から墓地へ送った")
+
+    # ---------------------------------------------------------- ターンの流れ
+    def play_turn(self, i):
+        p = self.P[i]
+        for q in self.P:
+            q.opt = set(k for k in q.opt if k[0] == 'persist')
+        p.ns_used = False
+        skip = self.opts['first_turn_skip'] and self.turn == 1
+        self.E(-1, f"―― ターン{self.turn}：{'あなた' if i == HUMAN else 'CPU'}のターン ――", 'turn')
+        if not skip:
+            self.phase = 'ドロー'
+            self.draw(p, self.opts['whatif_draw_per_turn'], mandatory=True)
+        self.phase = 'メイン1'
+        engine.ai_main(self, p, 1, skip)
+        if not skip:
+            self.phase = 'バトル'
+            engine.ai_battle(self, p)
+            self.phase = '進撃'
+            self.advance_phase(i)
+            self.phase = 'メイン2'
+            engine.ai_main(self, p, 2, False)
+        self.phase = 'エンド'
+        self.end_phase_expiry()
+        for q in self.P:
+            for m in q.monsters():
+                m.mods = []
+        while len(p.hand) > self.opts['hand_limit']:
+            if i == HUMAN:
+                ch = ask('pick', f"手札が{self.opts['hand_limit']}枚を超えています。墓地へ送るカードを選んでください",
+                         [(str(k), nm(x), x.uid, x.d.cid) for k, x in enumerate(p.hand)])
+                c = p.hand[int(ch)]
+            else:
+                c = min(p.hand, key=lambda x: engine.hand_value(self, p, x))
+            p.hand.remove(c)
+            p.gy.append(c)
+            self.E(i, f"手札の枚数制限で {nm(c)} を捨てた")
+
+    def advance_phase(self, tpi):
+        self.last_cmp = None
+        tri = [len(q.triumph) for q in self.P]
+        pos = [q.pos for q in self.P]
+        ThemeGame.advance_phase(self, tpi)
+        for q in self.P:
+            for c in q.triumph[tri[q.idx]:]:
+                self.E(q.idx, f"{nm(c)} が勝って凱旋（場から離れた）", 'good')
+        self.after_adv(pos)
+
+    def after_adv(self, pos):
+        for q in self.P:
+            if q.pos != pos[q.idx]:
+                self.E(q.idx, f"タイタンが{q.pos - pos[q.idx]}マス進んだ（{q.pos}/7）", 'titan')
+
+    def check_win(self):
+        try:
+            ThemeGame.check_win(self)
+        except GameOver:
+            raise
+
+    # 三点比較の記録（エンジンの L('compare', ...) を受ける）
+    def cmp_signs(self, tpi):
+        return ThemeGame.cmp_signs(self, tpi)
+
+    def window(self, tpi):
+        order = [tpi, 1 - tpi]
+        passes, k, guard = 0, 0, 0
+        while passes < 2 and guard < 20:
+            guard += 1
+            p = self.P[order[k % 2]]
+            own = (p.idx == tpi)
+            best = None
+            if p.idx == HUMAN:
+                acts = self.actions_for(p, own)
+                if acts:
+                    opts = [('pass', '何もしない（パス）')]
+                    for j, (card, patches) in enumerate(acts):
+                        opts.append((str(j), self.window_label(p, card, patches), card.uid, card.d.cid))
+                    ch = ask('window', '参加宣言の後です。カードを使いますか？', opts, cmp=self.cmp_view(tpi))
+                    if ch != 'pass':
+                        best = acts[int(ch)]
+            else:
+                base = self.eval_state(p)
+                bestv = base + self.opts['window_threshold']
+                for card, patches in self.actions_for(p, own):
+                    v = self.eval_state(p, patches)
+                    if v > bestv:
+                        best, bestv = (card, patches), v
+            if best is None:
+                passes += 1
+            else:
+                passes = 0
+                self.E(p.idx, f"{nm(best[0])} を発動：{self.window_label(p, *best, short=True)}", 'spell')
+                if not self.try_counter(p, *best):
+                    self.apply_window(p, *best)
+                else:
+                    self.E(1 - p.idx, f"カウンターファーストで {nm(best[0])} を無効にした", 'spell')
+            k += 1
+        self.last_cmp = self.cmp_view(tpi)
+        self.E(-1, '', 'cmp')
+        self.ev[-1]['cmp'] = self.last_cmp
+
+    def window_label(self, p, card, patches, short=False):
+        out = []
+        for pt in patches:
+            if pt[1] == 'join':
+                out.append(f"{nm(pt[3])} を場に出して{ITEM_JA[pt[2]]}で参加")
+                continue
+            c = self.decl[pt[0]][0] if pt[0] in self.decl else None
+            cn = nm(c) if c else '?'
+            if pt[1] == 'mod':
+                v = pt[3]
+                unit = '' if pt[2] == 'LV' else ''
+                out.append(f"{cn} の{ITEM_JA[pt[2]]}{'+' if v > 0 else ''}{v}")
+            elif pt[1] == 'remove':
+                out.append(f"{cn} を参加から外す" + ('（裏側守備に）' if pt[2] == 'facedown_opp' else
+                                                     '（デッキへ戻す）' if pt[2] == 'to_deck' else ''))
+            elif pt[1] == 'switch':
+                out.append(f"{cn} の担当を{ITEM_JA[pt[2]]}に変える")
+            elif pt[1] == 'ghost':
+                out.append(f"{cn} の{ITEM_JA[pt[2]]}を残してリリース")
+        s = '、'.join(out)
+        return s if short else f"{nm(card)}：{s}"
+
+    def cmp_view(self, tpi):
+        sums = [[0, 0, 0], [0, 0, 0]]
+        rows = [[], []]
+        for (o_, it, v) in self.ghosts:
+            sums[o_][IX[it]] += v
+            rows[o_].append(dict(n='（残った数値）', it=it, v=v))
+        for uid, (c, it, act) in self.decl.items():
+            if self.valid_part(c, act):
+                v = self.item_value(c, it)
+                sums[c.owner][IX[it]] += v
+                rows[c.owner].append(dict(n=nm(c), it=it, v=v))
+        return dict(tp=tpi, sums=sums, rows=rows)
+
+
+# ====================================================================== 人のメインフェイズ
+def ex_options(g, p):
+    out = []
+    if p.ez is not None:
+        return out
+    mz = [m for m in p.mz if m.face_up and m.d.eff.get('theme') and not m.d.eff.get('token')]
+    seen = set()
+    for ex in p.extra:
+        if not ex.d.eff.get('ex_levelsum'):
+            continue
+        th = ex.d.eff['theme']
+        pool = [m for m in mz if m.d.eff.get('theme') == th]
+        for r in (2, 3):
+            for combo in itertools.combinations(pool, r):
+                if sum(1 for m in combo if m.d.eff.get('tuner')) != 1:
+                    continue
+                if not lv_fits(combo, ex.d.lv):
+                    continue
+                key = (ex.d.cid, tuple(sorted(m.uid for m in combo)))
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append((ex, combo))
+    return out
+
+
+def human_main_actions(g, p, phase, first_turn):
+    turn = g.turn
+    can_spell = p.lock_until < turn
+    acts = []
+    # EX
+    for ex, combo in ex_options(g, p):
+        acts.append((f"EX：{nm(ex)}（Lv{ex.d.lv}）を {'＋'.join(nm(m) + f'(Lv{m.d.lv})' for m in combo)} で呼び出す",
+                     ('ex', ex, combo)))
+    # 永続魔法を置く
+    if can_spell and len(p.st) < 5:
+        done = set()
+        for c in p.hand:
+            if c.d.kind == 'spell' and c.d.sub == 'continuous' and ('aura' in c.d.eff or 'cont' in c.d.eff) \
+                    and not any(x.d.cid == c.d.cid for x in p.st) and c.d.cid not in done:
+                done.add(c.d.cid)
+                acts.append((f"永続魔法：{nm(c)} を発動", ('cont_place', c)))
+    # 永続魔法の起動効果
+    if can_spell:
+        for c in p.st:
+            ct = c.d.eff.get('cont')
+            if ct and ('ct', c.d.cid) not in p.opt and cond_ok(g, p, c, ct.get('cond')) \
+                    and possible(g, p, ct['actions'][0], c):
+                acts.append((f"効果：{nm(c)} の効果を使う", ('cont_use', c)))
+    # 通常魔法
+    if can_spell:
+        done = set()
+        for c in p.hand:
+            e = c.d.eff
+            if c.d.kind != 'spell' or c.d.sub != 'normal' or 'actions' not in e or c.d.cid in done:
+                continue
+            done.add(c.d.cid)
+            if ('name', c.d.cid) in p.opt or not cond_ok(g, p, c, e.get('cond')):
+                continue
+            if not possible(g, p, e['actions'][0], c):
+                continue
+            acts.append((f"魔法：{nm(c)} を発動", ('spell', c)))
+    # 手札・墓地から特殊召喚
+    if g.free_mz(p) > 0:
+        done = set()
+        for c in p.hand:
+            e = c.d.eff
+            if c.d.kind != 'monster' or 'ss_hand' not in e or ('ssh', c.d.cid) in p.opt or c.d.cid in done:
+                continue
+            if not cond_ok(g, p, c, e['ss_hand']):
+                continue
+            done.add(c.d.cid)
+            acts.append((f"特殊召喚：手札の {nm(c)}", ('ssh', c)))
+        done = set()
+        for c in p.gy:
+            e = c.d.eff
+            if c.d.kind != 'monster' or 'ss_gy' not in e or ('ssg', c.d.cid) in p.opt or c.d.cid in done:
+                continue
+            if not cond_ok(g, p, c, e['ss_gy']):
+                continue
+            if e['ss_gy'].get('discard_theme') and not any(x.d.eff.get('theme') == e['theme'] for x in p.hand):
+                continue
+            done.add(c.d.cid)
+            acts.append((f"特殊召喚：墓地の {nm(c)}", ('ssg', c)))
+    # 通常召喚・アドバンス召喚
+    if not p.ns_used:
+        done = set()
+        for c in p.hand:
+            d = c.d
+            if d.kind != 'monster' or d.extra or d.eff.get('win') == 'hand_join' or d.eff.get('ss_only') or d.cid in done:
+                continue
+            done.add(d.cid)
+            need, theme_only = trib_need(g, p, c)
+            if need == 0:
+                if g.free_mz(p) > 0:
+                    acts.append((f"召喚：{nm(c)}（Lv{d.lv}）", ('ns', c, ())))
+                continue
+            th = d.eff.get('theme')
+            combos = []
+            if theme_only:
+                minlv = d.eff.get('trib1_minlv', 5)
+                for m in p.mz:
+                    if m.d.eff.get('theme') == th and m.d.lv >= minlv:
+                        combos.append((m,))
+                need = 2
+            for m in p.mz:
+                if need == 2 and m.d.eff.get('double_tribute') and th and m.d.eff.get('theme') == th:
+                    combos.append((m,))
+            if len(p.mz) >= need:
+                combos += list(itertools.combinations(p.mz, need))
+            seen = set()
+            for cb in combos:
+                key = tuple(sorted(m.uid for m in cb))
+                if key in seen:
+                    continue
+                seen.add(key)
+                acts.append((f"アドバンス召喚：{nm(c)}（Lv{d.lv}）← {'＋'.join(nm(m) for m in cb)} をリリース", ('ns', c, cb)))
+    # 伏せる
+    if len(p.st) < 5:
+        done = set()
+        for c in p.hand:
+            if c.d.cid in done:
+                continue
+            if c.d.kind == 'trap' or (c.d.kind == 'spell' and c.d.sub == 'quick'):
+                done.add(c.d.cid)
+                acts.append((f"伏せる：{nm(c)}", ('set', c)))
+    # 表示形式の変更・反転召喚
+    for m in p.monsters():
+        if m.sum_turn == turn or m.pchg_turn == turn:
+            continue
+        if not m.face_up:
+            acts.append((f"反転召喚：{nm(m)}", ('flip', m)))
+        else:
+            acts.append((f"表示形式を変える：{nm(m)}（{'攻撃→守備' if m.pos == 'ATK' else '守備→攻撃'}）", ('pos', m)))
+    return acts
+
+
+def possible(g, p, a, src):
+    k = a[0]
+    if k in ('draw', 'discard_draw'):
+        return len(p.deck) >= a[1]
+    if k in ('mill', 'look_pick'):
+        return len(p.deck) >= 1
+    return act_useful(g, p, a, src) if k in ('ss', 'search', 'gy_to_hand', 'token', 'gy_to_deck_draw',
+                                               'deck_to_gy', 'extra_ns') else True
+
+
+def human_do(g, p, act):
+    turn = g.turn
+    k = act[0]
+    if k == 'ex':
+        _, ex, combo = act
+        g.E(p.idx, f"レベル合計で {nm(ex)} を呼び出す", 'ex')
+        for m in combo:
+            g.release(m)
+        p.extra.remove(ex)
+        g.summon(p, ex, 'special', 'ATK', None, ez=True)
+        g.use(p.idx, 'ex_' + ex.d.cid)
+        for m in combo:
+            ra = m.d.eff.get('on_released_for_ex')
+            if ra and ('rx', m.d.cid) not in p.opt:
+                p.opt.add(('rx', m.d.cid))
+                g.E(p.idx, f"{nm(m)} の効果")
+                g.do_actions(p, ra, m)
+    elif k == 'cont_place':
+        c = act[1]
+        p.hand.remove(c)
+        c.set_turn = turn
+        p.st.append(c)
+        g.E(p.idx, f"永続魔法 {nm(c)} を発動", 'spell')
+    elif k == 'cont_use':
+        c = act[1]
+        ct = c.d.eff['cont']
+        p.opt.add(('ct', c.d.cid))
+        g.E(p.idx, f"{nm(c)} の効果を使った", 'spell')
+        g.do_actions(p, ct['actions'], c)
+    elif k == 'spell':
+        c = act[1]
+        p.opt.add(('name', c.d.cid))
+        p.hand.remove(c)
+        p.gy.append(c)
+        g.E(p.idx, f"魔法 {nm(c)} を発動", 'spell')
+        g.do_actions(p, c.d.eff['actions'], c)
+    elif k == 'ssh':
+        c = act[1]
+        e = c.d.eff
+        if e['ss_hand'].get('discard_theme'):
+            cost = min([x for x in p.hand if x is not c and x.d.eff.get('theme') == e['theme']], key=lambda y: tval(g, p, y))
+            p.hand.remove(cost)
+            p.gy.append(cost)
+        p.opt.add(('ssh', c.d.cid))
+        g.summon(p, c, 'special', pref_pos(c), p.hand)
+    elif k == 'ssg':
+        c = act[1]
+        e = c.d.eff
+        if e['ss_gy'].get('discard_theme'):
+            cost = min([x for x in p.hand if x.d.eff.get('theme') == e['theme']], key=lambda y: tval(g, p, y))
+            p.hand.remove(cost)
+            p.gy.append(cost)
+        p.opt.add(('ssg', c.d.cid))
+        g.summon(p, c, 'special', pref_pos(c), p.gy)
+    elif k == 'ns':
+        _, c, trib = act
+        th = c.d.eff.get('theme')
+        tth = bool(trib) and all(t.d.eff.get('theme') == th and th for t in trib)
+        p.ns_used = True
+        for t in trib:
+            ra = t.d.eff.get('on_released_for') if tth else None
+            g.release(t)
+            if ra and ('rl', t.d.cid) not in p.opt:
+                p.opt.add(('rl', t.d.cid))
+                g.do_actions(p, ra, t)
+        c.trib_theme = tth
+        g.summon(p, c, 'tribute' if trib else 'normal', 'ATK', p.hand)
+    elif k == 'set':
+        c = act[1]
+        p.hand.remove(c)
+        c.set_turn = turn
+        p.st.append(c)
+        g.E(p.idx, f"{nm(c)} を伏せた")
+    elif k == 'flip':
+        m = act[1]
+        m.face_up, m.pos, m.pchg_turn = True, 'ATK', turn
+        g.E(p.idx, f"{nm(m)} を反転召喚")
+        g.on_summon_triggers(p, m, 'flip', False)
+    elif k == 'pos':
+        m = act[1]
+        m.pos = 'DEF' if m.pos == 'ATK' else 'ATK'
+        m.pchg_turn = turn
+        g.E(p.idx, f"{nm(m)} を{'攻撃' if m.pos == 'ATK' else '守備'}表示にした")
+
+
+_orig_ai_main = engine.ai_main
+_orig_ai_battle = engine.ai_battle
+_orig_choose_first = engine.choose_first
+_orig_choose_response = engine.choose_response
+
+
+def ai_main_hook(g, p, phase, first_turn):
+    if p.idx != HUMAN:
+        return cpu_main(g, p, phase, first_turn)
+    for _ in range(60):
+        acts = human_main_actions(g, p, phase, first_turn)
+        opts = [('end', 'メインフェイズを終える')] + [(str(i), lab, a[1].uid, a[1].d.cid) for i, (lab, a) in enumerate(acts)]
+        ch = ask('main', f"メインフェイズ{phase}：何をしますか？", opts, phase=phase)
+        if ch == 'end':
+            break
+        human_do(g, p, acts[int(ch)][1])
+
+
+def cpu_main(g, p, phase, first_turn):
+    # CPUの行動を記録するため、伏せ・表示形式の変化を前後で比べる
+    st0 = list(p.st)
+    pos0 = {m.uid: (m.pos, m.face_up) for m in p.monsters()}
+    fz0 = p.fz
+    _orig_ai_main(g, p, phase, first_turn)
+    for c in p.st:
+        if c not in st0:
+            if c.d.kind == 'spell' and c.d.sub in ('continuous', 'equip'):
+                g.E(p.idx, f"{nm(c)} を発動" + (f"（{nm(c.equipped_to)} に装備）" if c.equipped_to else ''), 'spell')
+            else:
+                g.E(p.idx, "魔法・罠を1枚伏せた")
+    if p.fz is not None and p.fz is not fz0:
+        g.E(p.idx, f"フィールド魔法 {nm(p.fz)} を発動", 'spell')
+    for m in p.monsters():
+        if m.uid in pos0 and pos0[m.uid] != (m.pos, m.face_up):
+            g.E(p.idx, f"{nm(m)} を{'攻撃' if m.pos == 'ATK' else '守備'}表示にした")
+
+
+# CPU のメインの魔法などを記録（engine.main_step を包む）
+_theme_main_step = engine.main_step
+
+
+def main_step_hook(g, p, phase):
+    gy0 = list(p.gy)
+    hand0 = list(p.hand)
+    ez0 = p.ez
+    r = _theme_main_step(g, p, phase)
+    if r and p.idx != HUMAN:
+        for c in p.gy:
+            if c not in gy0 and c in hand0 and c.d.kind == 'spell':
+                g.E(p.idx, f"魔法 {nm(c)} を発動", 'spell')
+    return r
+
+
+engine.main_step = main_step_hook
+
+
+def battle_hook(g, p):
+    if p.idx != HUMAN:
+        return cpu_battle(g, p)
+    o = g.P[1 - p.idx]
+    turn = g.turn
+    for _ in range(12):
+        attackers = [m for m in p.monsters() if m.face_up and m.pos == 'ATK' and m.no_atk_turn != turn
+                     and m.atk_turn != turn]
+        opts = [('end', 'バトルを終える（攻撃しない）')]
+        acts = []
+        for a in attackers:
+            for t in o.monsters():
+                tv = f"攻{battle_atk(t)}" if (t.pos == 'ATK' and t.face_up) else (f"守{t.d.df}" if t.face_up else '裏側守備')
+                acts.append((a, t))
+                opts.append((str(len(acts) - 1), f"{nm(a)}（攻{battle_atk(a)}）で {nm(t) if t.face_up else '裏側のモンスター'}（{tv}）を攻撃", a.uid, a.d.cid, t.uid))
+            if not o.monsters() or a.d.eff.get('direct_attack'):
+                acts.append((a, None))
+                opts.append((str(len(acts) - 1), f"{nm(a)} で直接攻撃", a.uid, a.d.cid))
+        if not acts:
+            return
+        ch = ask('battle', 'バトルフェイズ：攻撃しますか？', opts)
+        if ch == 'end':
+            return
+        a, t = acts[int(ch)]
+        resolve_attack(g, p, a, t)
+
+
+def resolve_attack(g, p, a, t):
+    """engine.ai_battle の1回の攻撃の処理をそのまま切り出したもの"""
+    o = g.P[1 - p.idx]
+    turn = g.turn
+    if t is None:
+        a.atk_turn = turn
+        g.E(p.idx, f"{nm(a)} で直接攻撃（ダメージはなし）")
+        if a.d.eff.get('on_direct_search') and ('ef', a.d.cid) not in p.opt:
+            cand = [x for x in p.deck if x.d.family]
+            if cand:
+                p.opt.add(('ef', a.d.cid))
+                x = max(cand, key=lambda y: engine.hand_value(g, p, y) + (1 if y.d.cid not in {h.d.cid for h in p.hand} else 0))
+                p.deck.remove(x); p.hand.append(x); g.shuffle(p)
+                g.E(p.idx, f"{nm(x)} を手札に加えた")
+        magatama(g, p, a)
+        return
+    a.atk_turn = turn
+    magatama(g, p, a)
+    if not t.face_up:
+        t.face_up = True
+    av = battle_atk(a)
+    g.E(p.idx, f"{nm(a)}（攻{av}）が {nm(t)}（{'攻' + str(battle_atk(t)) if t.pos == 'ATK' else '守' + str(t.d.df)}）を攻撃", 'battle')
+    dead = []
+    if t.pos == 'ATK':
+        tv = battle_atk(t)
+        if av > tv:
+            dead = [t]
+        elif av == tv:
+            dead = [t, a]
+        else:
+            dead = [a]
+    elif av > t.d.df:
+        dead = [t]
+    if not dead:
+        g.E(p.idx, "どちらも破壊されない")
+    owners = set()
+    for d in dead:
+        own = g.destroy(d)
+        g.stats['battle_kills'][1 - d.owner] += 1
+        if own is not None:
+            owners.add(own)
+    if a.d.eff.get('golem') and t in dead and a not in dead and ('golem2', a.d.cid) not in p.opt:
+        tg = [m for m in o.monsters() if m.d.atk <= t.d.atk]
+        if tg:
+            p.opt.add(('golem2', a.d.cid))
+            x = max(tg, key=mval)
+            own = g.destroy(x)
+            if own is not None:
+                owners.add(own)
+            g.use(p.idx, 'golem2')
+    for pi in (1 - g.tp, g.tp):
+        if pi in owners:
+            g.trig_destroyed(g.P[pi])
+
+
+def cpu_battle(g, p):
+    """engine.ai_battle と同じ判断。記録のため resolve_attack で処理する"""
+    o = g.P[1 - p.idx]
+    turn = g.turn
+    attackers = sorted([m for m in p.monsters() if m.face_up and m.pos == 'ATK' and m.no_atk_turn != turn],
+                       key=lambda m: -battle_atk(m))
+    for a in attackers:
+        if a not in p.monsters():
+            continue
+        best, bestg = None, 0.0
+        for t in o.monsters():
+            av = battle_atk(a)
+            if t.pos == 'ATK' and t.face_up:
+                tv = battle_atk(t)
+                if av > tv:
+                    gval = mval(t)
+                elif av == tv:
+                    gval = mval(t) - mval(a)
+                else:
+                    gval = -1
+            else:
+                gval = mval(t) if av > t.d.df else -1
+            if gval > bestg:
+                best, bestg = t, gval
+        if best is None:
+            if not o.monsters() or a.d.eff.get('direct_attack'):
+                resolve_attack(g, p, a, None)
+            continue
+        resolve_attack(g, p, a, best)
+
+
+# ---------------------------------------------------------------- 参加宣言
+def decl_view(g, p, ms):
+    return [dict(uid=m.uid, n=nm(m), pos=m.pos, items=list(g.legal_items(m)),
+                 v={it: g.item_value(m, it) for it in ITEMS}) for m in ms]
+
+
+def human_decl(g, me, op, first):
+    if first:
+        ms, decls, S, Vv = g.enum_options(me, False, me.prm)
+        oppv = None
+        note = 'あなたが先に宣言します。CPUはそれを見てから宣言します。'
+    else:
+        rs = g.first_slots(op.idx)
+        fb = g.gk_slots(op.idx)
+        ms, decls, S, Vv = g.enum_options(me, False, me.prm, restrict=rs, forbid=fb)
+        rows = [dict(n=nm(c), it=it, v=g.item_value(c, it)) for uid, (c, it, act) in g.decl.items() if c.owner == op.idx]
+        oppv = rows
+        notes = []
+        for x in rs:
+            notes.append(f"{ITEM_JA[x]}は1体までしか参加できません（相手のファースト効果）")
+        for x, v in fb:
+            notes.append(f"{ITEM_JA[x]}が{v}以上のモンスターはその項目で参加できません（ガールズナイト効果）")
+        note = 'CPUの宣言を見て宣言します。' + ' '.join(notes)
+    if not ms:
+        return (ms, ())
+    valid = ['|'.join(it or '-' for it in d) for d in decls]
+    ch = ask('decl', '進撃フェイズ：参加するモンスターと項目を選んでください', [],
+             mons=decl_view(g, me, ms), valid=valid, opp=oppv, note=note, my_pos=me.pos, op_pos=op.pos)
+    if ch not in valid:
+        raise ValueError('宣言が合わない')
+    d = tuple(None if x == '-' else x for x in ch.split('|'))
+    return (ms, d)
+
+
+def log_decl(g, p, dcl):
+    ms, d = dcl
+    parts = [f"{nm(m)}→{ITEM_JA[it]}{g.item_value(m, it)}" for m, it in zip(ms, d) if it]
+    g.E(p.idx, '参加宣言：' + ('、'.join(parts) if parts else '参加なし'), 'decl')
+
+
+def choose_first_hook(g, me, op):
+    if me.idx == HUMAN:
+        r = human_decl(g, me, op, True)
+    else:
+        r = _orig_choose_first(g, me, op)
+    log_decl(g, me, r)
+    return r
+
+
+def choose_response_hook(g, me, op):
+    if me.idx == HUMAN:
+        r = human_decl(g, me, op, False)
+    else:
+        r = _orig_choose_response(g, me, op)
+    log_decl(g, me, r)
+    return r
+
+
+engine.ai_main = ai_main_hook
+engine.ai_battle = battle_hook
+engine.choose_first = choose_first_hook
+engine.choose_response = choose_response_hook
+
+
+# ====================================================================== デッキ
+def load_decks():
+    import seiza_sd
+    return {
+        'seiza': ('星座（ストラクチャー）', seiza_sd.DECK),
+        'eiyuu': ('英雄譚', poolbase.THEMES['eiyuu']),
+    }
+
+
+MY_DECKS = None
+OPP_DECKS = {
+    'first': ('ファースト', 'first_set2', {'ff_wide': True}),
+    'ninigi': ('ニニギ（v0.7）', 'v07', {}),
+}
+
+
+# ====================================================================== 画面用の状態
+def card_text(d):
+    # 同じ番号の別カードがあるので、カードそのものが一致するときだけ使う
+    if themes.CARDS.get(d.cid) is d and themes.TEXT.get(d.cid):
+        return themes.TEXT[d.cid]
+    if poolbase.CARDS.get(d.cid) is d and poolbase.TEXT.get(d.cid):
+        return poolbase.TEXT[d.cid]
+    return OTHER_TEXT.get(d.cid, '（このカードの効果文はまだ用意していません。シミュの処理だけがあります）')
+
+
+OTHER_TEXT = {
+    # ---- 守りの札（星座・英雄譚・ファーストに入っているもの。シミュでの処理を文にしたもの）
+    'D01': "①：相手の進撃フェイズに、両者の参加宣言の後で発動できる。このカードは効果モンスター（星4・攻1000・守2000）となり、守備表示で自分のモンスターゾーンに置かれ、守備力かレベルの担当として三点比較に参加する。",
+    'D04': "①：相手の進撃フェイズに、両者の参加宣言の後で発動できる。このカードは効果モンスター（星4・攻2000・守1000）となり、攻撃表示で自分のモンスターゾーンに置かれ、攻撃力かレベルの担当として三点比較に参加する。",
+    'D02': "このカードは通常召喚できない。\nこのカード名の効果は1ターンに1度しか使用できない。\n①：自分・相手の進撃フェイズに、両者の参加宣言の後、自分が担当していない項目（守備力かレベル）があれば、手札のこのカードを守備表示で特殊召喚し、その項目の担当として三点比較に参加させる。",
+    # ---- ファースト（ファースト_カードリスト.md の文。違うところは〔〕に書いた）
+    'F11': "このカード名の①の効果は1ターンに1度しか使用できない。\n①：このカードが召喚に成功した場合に発動できる。デッキから「ファースト・ステップガール」以外の「ファースト」モンスター1体を召喚条件を無視して特殊召喚する。この効果で特殊召喚したモンスターの効果はターン終了時まで無効化される。",
+    'E01': "「草薙 朔夜」＋「八咫 志乃」＋「八坂 珠緒」\nこのカードは自分のメインフェイズ1に、自分フィールドの上記カードを墓地へ送った場合のみ、エクストラデッキから特殊召喚できる。\nこのカード名の①②の効果はそれぞれ1ターンに1度しか使用できない。\n①：自分メインフェイズ1に発動できる。デッキから名前の違う「神器化身」モンスターを2体まで特殊召喚する。この効果で特殊召喚したモンスターはこのターン攻撃できない。\n②：自分メインフェイズに発動できる。自分の墓地の「神器化身」カード1枚を手札に加える。\n③：このカードが三点比較に参加した場合、比較の後でこのカードをエクストラデッキに戻し、自分の墓地の「草薙 朔夜」「八咫 志乃」「八坂 珠緒」をデッキに戻す。",
+    'F12': "このカード名の効果は1ターンに1度しか使用できない。\n①：このカードがリリースされ墓地へ送られた場合に発動できる。自分はデッキから1枚ドローする。そのドローしたカードが魔法・罠カードだった場合、そのカードを相手に見せる事で、さらに1枚ドローできる。この効果で見せた場合、次の相手ターンのエンドフェイズに、自分の手札・フィールドの、見せたカードと同名のカードを全て除外する。",
+    'F13': "このカード名の②の効果は1ターンに1度しか使用できない。\n①：このカードがモンスターゾーンに存在し、自分の手札・フィールドの「ファースト」カードが効果で除外された場合に発動する。このカードの攻撃力は500アップする。\n②：このカードが戦闘で相手モンスターを破壊した場合、そのモンスターの元々の攻撃力以下の攻撃力を持つ相手フィールドのモンスター1体を対象として発動できる。そのモンスターを破壊する。",
+    'F14': "このカードはセットしたターンでも発動できる。このカード名のカードは1ターンに1枚しか発動できない。\n①：自分の進撃フェイズに、自分フィールドのモンスターが相手の効果でフィールドから離れた場合に発動できる。そのモンスターと元々の攻撃力が同じモンスターを、自分のデッキから可能な限り、離れたモンスターと同じ表示形式で効果を無効にして特殊召喚する。その内の1体は、離れたモンスターが担当していた項目の担当として三点比較に参加する。\n②：このカードの①の効果が無効になった場合に発動できる。自分の墓地から「ファースト」モンスター1体を選び、召喚条件を無視して特殊召喚する。そのモンスターは戦闘・効果では破壊されず、効果の対象にならない。" + "\n\n〔このページ（シミュ）での扱い〕参加を取り消された・裏側にされた場合にも①が発動します（対戦の設定「ff_wide」）。",
+    'F15': "このカード名のカードは1ターンに1枚しか発動できない。\n①：自分の進撃フェイズに、両者の参加宣言の後、参加宣言している自分のカード名に「ガール」を含む「ファースト」モンスター1体をリリースして発動できる。相手の参加モンスター1体を選び、参加を取り消して持ち主のデッキに戻す。このターンの三点比較では、リリースしたモンスターはリリースした時の数値のまま、担当していた項目に参加しているものとして扱う。",
+    'F16': "このカード名のカードは1ターンに1枚しか発動できない。\n①：自分フィールドに「ファースト」モンスターが存在し、相手が罠カードを発動した時に発動できる。その発動を無効にし破壊する。",
+    'F17': "このカード名の①②③の効果はそれぞれ1ターンに1度しか使用できない。\n①：自分フィールドのモンスターが相手フィールドより少ない場合に発動できる。自分のデッキ・墓地からカード名に「ガール」を含む「ファースト」モンスター1体を特殊召喚する。\n②：自分がモンスター2体以上をリリースしてモンスターの召喚・特殊召喚に成功した場合、相手の魔法＆罠ゾーンのカード1枚を対象として発動できる。そのカードを破壊する。\n③：自分の進撃フェイズに、自分のモンスターが2体以上凱旋ゾーンへ移った場合に発動できる。エクストラデッキからカード名に「ガール」を含む「ファースト」モンスター1体を特殊召喚する。この効果で特殊召喚したモンスターは、次の相手ターンのエンドフェイズに墓地へ送られる。",
+    'F18': "「ファースト」モンスター×２\nこのカードは自分フィールドの上記カードをリリースした場合のみ、エクストラデッキから特殊召喚できる。\n①：このカードが自分の進撃フェイズに参加宣言されている限り、相手はこのカードと同じ項目の担当として、モンスターを1体までしか参加宣言できない。\n②：自分の進撃フェイズに参加宣言されたこのカードは、相手の効果の対象にならない。",
+    'F19': "カード名に「ガール」を含む「ファースト」モンスター×２＋「ファースト」モンスター×１\nこのカードは自分フィールドの上記カードをリリースした場合にエクストラデッキから特殊召喚できる。\nこのカード名の①の効果は1ターンに1度しか使用できない。\n①：相手ターンに、相手がモンスターの召喚・特殊召喚に成功した場合に発動できる。自分のデッキ・墓地・除外状態のカード名に「ガール」を含む「ファースト」モンスター1体を特殊召喚する。\n②：このカードが自分の進撃フェイズに参加宣言されている限り、相手は、このカードと同じ項目の担当として、その項目の値がこのカード以上のモンスターを参加宣言できない。",
+    'F21': "（効果を持たない仮のカード。「ファースト」モンスターとして数える）",
+    'F22': "（効果を持たない仮のカード。「ファースト」モンスターとして数える）",
+    'M07': "（通常モンスター）",
+    'M08': "（通常モンスター）",
+    'T01': "①：両者の参加宣言の後で発動できる。参加宣言している自分のモンスター1体の、担当している項目の数値を1000（レベルなら3）アップする。",
+    'T02': "①：両者の参加宣言の後で発動できる。参加宣言している相手モンスター1体の参加を取り消す。",
+    # ---- ニニギ（v0.7。シミュでの処理を文にしたもの。「神器化身」はこのデッキのカード全部）
+    'M01': "このカード名の①の効果は1ターンに1度しか使用できない。\n①：このカードが召喚・特殊召喚に成功した場合に発動できる。デッキから「草薙 朔夜」以外の「神器化身」モンスター1体を手札に加える。\n②：自分フィールドに他の「神器化身」モンスターが存在する限り、このカードの攻撃力は800アップする。",
+    'M02': "このカード名の①の方法による特殊召喚は1ターンに1度しかできない。\n①：自分フィールドに「神器化身」モンスターが存在する場合、このカードは手札から特殊召喚できる。\n②：自分フィールドに他の「神器化身」モンスターが存在する限り、このカードの守備力は800アップする。",
+    'M03': "このカード名の①の方法による特殊召喚は1ターンに1度しかできない。\n①：自分フィールドに名前の違う「神器化身」モンスターが2種類以上存在する場合、このカードは手札から特殊召喚できる。この方法で特殊召喚した場合、次の相手ターン終了時まで、自分は魔法・罠カードを発動できず、罠カードの効果も使えない。\n②：自分フィールドに名前の違う「神器化身」モンスターが3種類以上存在する限り、このカードのレベルは3アップする。",
+    'M04': "このカード名の①の方法による特殊召喚と②の効果はそれぞれ1ターンに1度しかできない。\n①：自分フィールドに「神器化身」モンスターが存在する場合、このカードは手札から特殊召喚できる。\n②：このカードが手札から特殊召喚に成功した場合に発動できる。デッキから「神代 灯」以外の「神器化身」モンスター1体を手札に加える。",
+    'M05': "このカード名の効果は1ターンに1度しか使用できない。\n①：このカードが召喚に成功した場合に発動できる。手札から「神器化身」モンスター1体を特殊召喚する。",
+    'M06': "このカード名の効果は1ターンに1度しか使用できない。\n①：このカードが特殊召喚に成功した場合に発動できる。自分の手札・墓地から「神器化身」通常モンスター1体を特殊召喚する。",
+    'M09': "このカード名の②の効果は1ターンに1度しか使用できない。\n①：このカードは直接攻撃できる。\n②：このカードが直接攻撃した場合に発動できる。デッキから「神器化身」カード1枚を手札に加える。",
+    'S01': "このカード名のカードは1ターンに1枚しか発動できない。\n①：デッキから「草薙 朔夜」1体を手札に加える。",
+    'S02': "このカード名のカードは1ターンに1枚しか発動できない。\n①：手札を2枚除外して発動できる。自分はデッキから3枚ドローし、その後手札を2枚墓地へ送る。",
+    'S03': "このカード名の効果は1ターンに1度しか使用できない。\n①：三点比較で自分のモンスターが2体以上破壊された場合に発動できる。このカードをデッキに戻し、エクストラデッキから「天孫ニニギ」1体を特殊召喚する。",
+    'S04': "「神器化身」モンスターにのみ装備可能。\n①：装備モンスターは戦闘を行う場合、攻撃力が700アップする。",
+    'S05': "「神器化身」モンスターにのみ装備可能。\n①：装備モンスターは戦闘を行う場合、攻撃力が700アップする。",
+    'S06': "「神器化身」モンスターにのみ装備可能。このカード名の②の効果は1ターンに1度しか使用できない。\n①：装備モンスターは戦闘を行う場合、攻撃力が700アップする。\n②：「神器化身の草薙剣」「神器化身の八咫鏡」とこのカードを装備したモンスターが攻撃した場合に発動できる。自分はデッキから1枚ドローする。",
+    'T11': "このカード名のカードは1ターンに1枚しか発動できない。\n①：三点比較で自分の「神器化身」モンスターが破壊された場合に発動できる。デッキから「草薙 朔夜」1体を特殊召喚する。",
+    'T12': "このカード名のカードは1ターンに1枚しか発動できない。\n①：三点比較で自分のモンスターが2体以上破壊された場合に発動できる。自分の墓地・除外状態のカードを全てデッキ（エクストラデッキのカードはエクストラデッキ）に戻してシャッフルし、その後自分はデッキから2枚ドローする。",
+}
+
+
+def cview(g, c, hide=False):
+    if hide:
+        return dict(hidden=True)
+    d = c.d
+    r = dict(uid=c.uid, cid=d.cid, n=d.name, k=d.kind, s=d.sub, ex=d.extra)
+    if d.kind == 'monster' or d.lv:
+        r.update(lv=d.lv, a=d.atk, df=d.df, tuner=bool(d.eff.get('tuner')))
+    return r
+
+
+def mview(g, m, viewer):
+    p = g.P[m.owner]
+    hide = (not m.face_up) and m.owner != viewer
+    r = cview(g, m, hide)
+    r.update(pos=m.pos, up=m.face_up)
+    if not hide:
+        r['v'] = {it: g.item_value(m, it) for it in ITEMS}
+        r['ba'] = battle_atk(m)
+    return r
+
+
+def state(g, viewer=HUMAN):
+    out = dict(turn=g.turn, tp=g.tp, phase=g.phase, P=[])
+    for q in g.P:
+        mine = q.idx == viewer
+        out['P'].append(dict(
+            pos=q.pos, deck=len(q.deck), extra=[cview(g, c) for c in q.extra] if mine else len(q.extra),
+            hand=[cview(g, c) for c in q.hand] if mine else len(q.hand),
+            mz=[mview(g, m, viewer) for m in q.mz], ez=mview(g, q.ez, viewer) if q.ez else None,
+            st=[dict(cview(g, s, hide=(not mine and s is not q.fz and not (s.d.sub in ('continuous', 'equip')))),
+                     set=(s.d.sub not in ('continuous', 'equip'))) for s in q.st],
+            fz=cview(g, q.fz) if q.fz else None,
+            gy=[cview(g, c) for c in q.gy], ban=[cview(g, c) for c in q.ban],
+            tri=[cview(g, c) for c in q.triumph],
+            lock=q.lock_until >= g.turn))
+    return out
+
+
+def all_texts(decks):
+    seen = {}
+    for main, extra in decks:
+        for d in list(main) + list(extra):
+            if d.cid not in seen:
+                seen[d.cid] = dict(n=d.name, k=d.kind, s=d.sub, lv=d.lv, a=d.atk, df=d.df, ex=d.extra,
+                                   tuner=bool(d.eff.get('tuner')), text=card_text(d))
+    return seen
+
+
+# ====================================================================== 入口
+def run(seed, choices, mydeck='seiza', opp='first', first=None):
+    """choices（文字列のリスト）を最初から再生し、次の質問か結果を返す"""
+    global CTL, MY_DECKS
+    if MY_DECKS is None:
+        MY_DECKS = load_decks()
+    CTL = Ctl(choices)
+    Card._n = 0
+    mine = MY_DECKS[mydeck][1]
+    on, okey, oopts = OPP_DECKS[opp]
+    od = DECKS[okey]
+    if first is None:
+        first = seed % 2
+    g = PlayGame(mine, od, 'smart', 'smart', seed=seed, opts=dict(oopts), first=first)
+    g.E(-1, f"{'あなた' if first == HUMAN else 'CPU'}の先攻です（先攻1ターン目はドロー・バトル・進撃なし）", 'turn')
+    q = None
+    result = None
+    for p in g.P:
+        g.draw(p, g.opts['start_hand'], mandatory=False)
+    try:
+        while True:
+            g.turn += 1
+            if g.turn > g.opts['max_turns']:
+                result = dict(winner=None, cause='cap')
+                break
+            g.play_turn(g.tp)
+            g.tp = 1 - g.tp
+    except NeedInput as ni:
+        q = ni.q
+    except GameOver as go:
+        result = dict(winner=go.winner, cause=go.cause)
+    if result:
+        why = {'titan': 'タイタンが7マスに着いた', 'deckout': '山札が切れた', 'cap': '80ターンで引き分け'}[result['cause']]
+        g.E(-1, ('あなたの勝ち' if result['winner'] == HUMAN else 'CPUの勝ち' if result['winner'] is not None else '引き分け')
+            + f"（{why}）", 'end')
+    return json.dumps(dict(state=state(g), q=q, result=result, ev=g.ev, used=CTL.i,
+                           names=dict(me=MY_DECKS[mydeck][0], opp=on)), ensure_ascii=False)
+
+
+def texts_json():
+    global MY_DECKS
+    if MY_DECKS is None:
+        MY_DECKS = load_decks()
+    decks = [v[1] for v in MY_DECKS.values()] + [DECKS[v[1]] for v in OPP_DECKS.values()]
+    return json.dumps(all_texts(decks), ensure_ascii=False)

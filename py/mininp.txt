@@ -1,0 +1,368 @@
+# -*- coding: utf-8 -*-
+"""シミュが使う numpy の一部だけを、ふつうの Python で書いたもの（ブラウザで numpy を読み込まずに済ませるため）。
+対戦ページでは numpy.py という名前で置く。結果は本物の numpy と同じになるように作ってある。"""
+import math
+from itertools import product
+
+int64 = 'int'
+float64 = 'float'
+bool_ = 'bool'
+inf = math.inf
+nan = math.nan
+
+
+def _prod(shape):
+    n = 1
+    for s in shape:
+        n *= s
+    return n
+
+
+def _strides(shape):
+    st, acc = [], 1
+    for s in reversed(shape):
+        st.append(acc)
+        acc *= s
+    return tuple(reversed(st))
+
+
+class ndarray:
+    __slots__ = ('shape', 'd')
+
+    def __init__(self, shape, d):
+        self.shape = tuple(shape)
+        self.d = d
+
+    # ------------------------------------------------------------ 取り出し
+    def _norm(self, key):
+        if not isinstance(key, tuple):
+            key = (key,)
+        out, ax = [], 0
+        for k in key:
+            if k is None:
+                out.append(None)
+            else:
+                out.append(k)
+                ax += 1
+        while ax < len(self.shape):
+            out.append(slice(None))
+            ax += 1
+        return out
+
+    def __getitem__(self, key):
+        key = self._norm(key)
+        st = _strides(self.shape)
+        axes, oshape, ax = [], [], 0
+        for k in key:
+            if k is None:
+                oshape.append(1)
+                axes.append(None)
+                continue
+            n = self.shape[ax]
+            if isinstance(k, slice):
+                idx = list(range(*k.indices(n)))
+                oshape.append(len(idx))
+                axes.append((st[ax], idx))
+            elif isinstance(k, (list, tuple, ndarray)):
+                ks = k.d if isinstance(k, ndarray) else list(k)
+                if ks and isinstance(ks[0], bool):
+                    idx = [i for i, b in enumerate(ks) if b]
+                else:
+                    idx = [i + n if i < 0 else i for i in ks]
+                oshape.append(len(idx))
+                axes.append((st[ax], idx))
+            else:
+                i = int(k)
+                if i < 0:
+                    i += n
+                if not 0 <= i < n:
+                    raise IndexError('index out of range')
+                axes.append((st[ax], [i], 'drop'))
+            ax += 1
+        if all(a is not None and len(a) == 3 for a in axes):
+            return self.d[sum(a[0] * a[1][0] for a in axes)]
+        lists = [[0] if a is None else [a[0] * i for i in a[1]] for a in axes]
+        d = [self.d[sum(c)] for c in product(*lists)]
+        return ndarray(oshape, d)
+
+    def __setitem__(self, key, val):
+        key = self._norm(key)
+        if any(k is None or not isinstance(k, int) for k in key):
+            raise NotImplementedError('setitem supports integer indices only')
+        st = _strides(self.shape)
+        pos = 0
+        for k, s, n in zip(key, st, self.shape):
+            if k < 0:
+                k += n
+            pos += k * s
+        self.d[pos] = val
+
+    def copy(self):
+        return ndarray(self.shape, list(self.d))
+
+    def __len__(self):
+        return self.shape[0]
+
+    def __iter__(self):
+        for i in range(self.shape[0]):
+            yield self[i]
+
+    def __float__(self):
+        return float(self.d[0])
+
+    def __int__(self):
+        return int(self.d[0])
+
+    def tolist(self):
+        if len(self.shape) == 1:
+            return list(self.d)
+        return [r.tolist() for r in self]
+
+    def __repr__(self):
+        return 'array(%r)' % (self.tolist(),)
+
+    # ------------------------------------------------------------ 演算（ブロードキャスト）
+    def _bin(self, other, f):
+        return _broadcast(self, other, f)
+
+    def __add__(self, o): return self._bin(o, lambda a, b: a + b)
+    def __radd__(self, o): return _broadcast(o, self, lambda a, b: a + b)
+    def __sub__(self, o): return self._bin(o, lambda a, b: a - b)
+    def __rsub__(self, o): return _broadcast(o, self, lambda a, b: a - b)
+    def __mul__(self, o): return self._bin(o, lambda a, b: a * b)
+    def __rmul__(self, o): return _broadcast(o, self, lambda a, b: a * b)
+    def __truediv__(self, o): return self._bin(o, lambda a, b: a / b)
+    def __gt__(self, o): return self._bin(o, lambda a, b: a > b)
+    def __lt__(self, o): return self._bin(o, lambda a, b: a < b)
+    def __ge__(self, o): return self._bin(o, lambda a, b: a >= b)
+    def __le__(self, o): return self._bin(o, lambda a, b: a <= b)
+    def __eq__(self, o): return self._bin(o, lambda a, b: a == b)
+    def __ne__(self, o): return self._bin(o, lambda a, b: a != b)
+    def __and__(self, o): return self._bin(o, lambda a, b: bool(a) and bool(b))
+    def __or__(self, o): return self._bin(o, lambda a, b: bool(a) or bool(b))
+    __ior__ = __or__
+    __iand__ = __and__
+    __hash__ = None
+
+    def __neg__(self):
+        return ndarray(self.shape, [-x for x in self.d])
+
+    # ------------------------------------------------------------ 集計
+    def _reduce(self, axis, f):
+        if axis is None:
+            return f(self.d)
+        if axis < 0:
+            axis += len(self.shape)
+        sh = self.shape
+        outer = _prod(sh[:axis])
+        n = sh[axis]
+        inner = _prod(sh[axis + 1:])
+        d = self.d
+        out = []
+        for o in range(outer):
+            base = o * n * inner
+            for i in range(inner):
+                out.append(f([d[base + k * inner + i] for k in range(n)]))
+        return ndarray(sh[:axis] + sh[axis + 1:], out)
+
+    def sum(self, axis=None):
+        return self._reduce(axis, _sum)
+
+    def min(self, axis=None):
+        return self._reduce(axis, _min)
+
+    def max(self, axis=None):
+        return self._reduce(axis, _max)
+
+    def mean(self, axis=None):
+        return self._reduce(axis, lambda v: _sum(v) / len(v) if v else nan)
+
+    def any(self, axis=None):
+        return self._reduce(axis, lambda v: any(bool(x) for x in v))
+
+    def all(self, axis=None):
+        return self._reduce(axis, lambda v: all(bool(x) for x in v))
+
+
+def _sum(v):
+    s = 0
+    for x in v:
+        s = s + x
+    return s
+
+
+def _min(v):
+    # numpy は nan があると nan を返す
+    m = v[0]
+    for x in v:
+        if x != x:
+            return x
+        if x < m:
+            m = x
+    return m
+
+
+def _max(v):
+    m = v[0]
+    for x in v:
+        if x != x:
+            return x
+        if x > m:
+            m = x
+    return m
+
+
+def _as(x):
+    if isinstance(x, ndarray):
+        return x
+    if isinstance(x, (list, tuple)):
+        return array(x)
+    return ndarray((), [x])
+
+
+def _broadcast(a, b, f):
+    a, b = _as(a), _as(b)
+    if a.shape == b.shape:
+        return ndarray(a.shape, [f(x, y) for x, y in zip(a.d, b.d)])
+    if not a.shape:
+        x = a.d[0]
+        return ndarray(b.shape, [f(x, y) for y in b.d])
+    if not b.shape:
+        y = b.d[0]
+        return ndarray(a.shape, [f(x, y) for x in a.d])
+    na, nb = len(a.shape), len(b.shape)
+    n = max(na, nb)
+    sa = (1,) * (n - na) + a.shape
+    sb = (1,) * (n - nb) + b.shape
+    shape = []
+    for x, y in zip(sa, sb):
+        if x != y and x != 1 and y != 1:
+            raise ValueError('shapes %r %r cannot be broadcast' % (a.shape, b.shape))
+        shape.append(max(x, y))
+    ta, tb = _strides(sa), _strides(sb)
+    da, db = a.d, b.d
+    out = []
+    for idx in product(*[range(s) for s in shape]):
+        ia = ib = 0
+        for k, i in enumerate(idx):
+            if sa[k] != 1:
+                ia += i * ta[k]
+            if sb[k] != 1:
+                ib += i * tb[k]
+        out.append(f(da[ia], db[ib]))
+    return ndarray(shape, out)
+
+
+def _map(x, f):
+    if isinstance(x, ndarray):
+        return ndarray(x.shape, [f(v) for v in x.d])
+    return f(x)
+
+
+# ------------------------------------------------------------ 作る
+def _fill(shape, v):
+    if isinstance(shape, int):
+        shape = (shape,)
+    return ndarray(shape, [v] * _prod(shape))
+
+
+def zeros(shape, dtype=None):
+    v = False if dtype in (bool, bool_) else 0 if dtype in (int, int64) else 0.0
+    return _fill(shape, v)
+
+
+def full(shape, value, dtype=None):
+    return _fill(shape, value)
+
+
+def array(x, dtype=None):
+    if isinstance(x, ndarray):
+        return x.copy()
+    def shape_of(v):
+        if isinstance(v, (list, tuple)):
+            return (len(v),) + (shape_of(v[0]) if v else ())
+        return ()
+    def flat(v, out):
+        if isinstance(v, (list, tuple)):
+            for y in v:
+                flat(y, out)
+        else:
+            out.append(v)
+        return out
+    return ndarray(shape_of(x), flat(x, []))
+
+
+# ------------------------------------------------------------ 要素ごと
+def sign(x):
+    def s(v):
+        if v != v:
+            return v
+        r = (v > 0) - (v < 0)
+        return float(r) if isinstance(v, float) else r
+    return _map(x, s)
+
+
+def maximum(a, b):
+    return _broadcast(a, b, lambda x, y: x if (x != x or x >= y) else y)
+
+
+def minimum(a, b):
+    return _broadcast(a, b, lambda x, y: x if (x != x or x <= y) else y)
+
+
+def where(c, x, y):
+    c = _as(c)
+    t = _broadcast(c, x, lambda cc, xx: (cc, xx))
+    return _broadcast(t, y, lambda p, yy: p[1] if p[0] else yy)
+
+
+def nan_to_num(x):
+    def f(v):
+        if v != v:
+            return 0.0
+        if v == inf:
+            return 1.7976931348623157e308
+        if v == -inf:
+            return -1.7976931348623157e308
+        return v
+    return _map(x, f)
+
+
+def nanmean(a, axis=None):
+    def f(v):
+        w = [x for x in v if x == x]
+        return _sum(w) / len(w) if w else nan
+    return _as(a)._reduce(axis, f)
+
+
+def argmax(a):
+    a = _as(a)
+    best, bi = None, 0
+    for i, v in enumerate(a.d):
+        if v != v:
+            return i
+        if best is None or v > best:
+            best, bi = v, i
+    return bi
+
+
+def argmin(a):
+    a = _as(a)
+    best, bi = None, 0
+    for i, v in enumerate(a.d):
+        if v != v:
+            return i
+        if best is None or v < best:
+            best, bi = v, i
+    return bi
+
+
+class errstate:
+    def __init__(self, **k):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False

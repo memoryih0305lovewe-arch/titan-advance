@@ -1,0 +1,615 @@
+# -*- coding: utf-8 -*-
+"""テーマ候補用の拡張（2026-12-14）
+
+engine.py（メインチャットの試作の写し）は変えずに、テーマ候補のカード効果を足す。
+- ThemeGame：Game を継承し、召喚時・破壊時・比較値・宣言直後の場面の効果を足す
+- theme_main_step：メインフェイズの CPU の行動（テーマの魔法、手札・墓地からの特殊召喚、通常召喚、レベル合計の呼び出し）
+  engine.main_step の前に試し、何もしなければ元の main_step に任せる
+- トークン：場を離れると消える。CPU の価値は低め
+
+効果の書き方（CardDef.eff）
+  theme: テーマ名（フィルターで使う）
+  on_ns / on_ss / on_sum: 召喚（通常・アドバンス）/ 特殊召喚 / どちらでも 成功時のアクションのリスト（カード名ごとに1ターンに1度）
+  on_trib_ns: 同じテーマのモンスターをリリースしてアドバンス召喚した場合のアクション
+  on_destroyed / on_cmp_destroyed: 破壊された（比較敗北のみ）ときのアクション
+  ss_hand / ss_gy: 手札 / 墓地から自分を特殊召喚できる条件（カード名ごとに1ターンに1度）
+  no_tribute_if: リリースなしで召喚できる条件、trib1_theme: 同じテーマ1体のリリースで召喚できる
+  double_tribute: 同じテーマのアドバンス召喚では2体分のリリースになる
+  aura: (項目, 値, 範囲) 範囲 'theme'（自分以外の同じテーマ）/'token'/'theme_all'（自分も含む）
+  self_bonus: (項目, 1あたり, 'per_theme_field'/'per_token'/'per_gy_st')
+  tuner / ex_levelsum: レベル合計で出すEXモンスター
+  guard: 手札から宣言直後の場面に使う（相手の進撃のみ）
+  魔法: actions（通常魔法）、cont（永続魔法・1ターンに1度の起動）、aura（永続魔法）
+  win: 'boost_theme'（参加している自分の同じテーマ全部）/'boost_token'
+"""
+import itertools
+import engine
+from engine import Game, Card, pref_pos, IX, mval as _orig_mval
+from cards import CardDef
+
+_orig_main_step = engine.main_step
+
+
+def _mval(c, prm=None):
+    d = c.d if isinstance(c, Card) else c
+    if d.eff.get('token'):
+        return 0.4
+    return _orig_mval(c, prm)
+
+
+engine.mval = _mval
+
+
+# ---------------------------------------------------------------- フィルター
+def match(c, f, me=None):
+    d = c.d
+    if not f:
+        return True
+    if 'theme' in f and d.eff.get('theme') != f['theme']:
+        return False
+    if 'kind' in f and d.kind != f['kind']:
+        return False
+    if 'sub' in f and d.sub != f['sub']:
+        return False
+    if 'maxlv' in f and (d.kind != 'monster' or d.lv > f['maxlv']):
+        return False
+    if 'minlv' in f and (d.kind != 'monster' or d.lv < f['minlv']):
+        return False
+    if 'cid' in f and d.cid not in (f['cid'] if isinstance(f['cid'], (list, tuple)) else [f['cid']]):
+        return False
+    if f.get('not_self') and me is not None and d.cid == me.d.cid:
+        return False
+    if f.get('tuner') and not d.eff.get('tuner'):
+        return False
+    if d.extra or d.eff.get('token'):
+        return False
+    return True
+
+
+def tval(g, p, c):
+    """テーマのカードを選ぶときの価値（手札に加える・特殊召喚する対象）"""
+    d = c.d
+    if d.kind == 'monster':
+        s = _mval(c, p.prm)
+        if not any(x.d.cid == d.cid for x in p.hand):
+            s += 0.5
+        return s
+    return 1.2 if not any(x.d.cid == d.cid for x in p.hand) else 0.6
+
+
+class ThemeGame(Game):
+    # ---------------------------------------------------------- 比較値
+    def item_value(self, m, item):
+        v = Game.item_value(self, m, item)
+        p = self.P[m.owner]
+        d = m.d
+        add = 0
+        tb = getattr(m, 'tb', None)
+        if tb and m in p.monsters():
+            add += tb.get(item, 0)
+        srcs = [x for x in p.faceup_monsters() if x.neg_turn != self.turn and 'aura' in x.d.eff]
+        srcs += [x for x in p.st if 'aura' in x.d.eff]
+        for s in srcs:
+            au = s.d.eff['aura']
+            items, amt, scope = au[:3]
+            if item not in items:
+                continue
+            if item == 'LV' and len(au) > 3:
+                amt = au[3]
+            ok = False
+            if scope == 'token':
+                ok = bool(d.eff.get('token'))
+            elif scope == 'theme':
+                ok = (d.eff.get('theme') == s.d.eff.get('theme') and s is not m)
+            elif scope == 'theme_all':
+                ok = d.eff.get('theme') == s.d.eff.get('theme')
+            if not ok:
+                continue
+            if isinstance(amt, tuple):
+                kind, per = amt
+                if kind == 'per_gy_st':
+                    add += per * sum(1 for x in p.gy if x.d.kind in ('spell', 'trap'))
+            else:
+                add += amt
+        sb = d.eff.get('self_bonus')
+        if sb and sb[0] == item and m.neg_turn != self.turn:
+            if sb[2] == 'per_theme_field':
+                n = sum(1 for x in p.monsters() if x is not m and x.d.eff.get('theme') == d.eff.get('theme'))
+            elif sb[2] == 'per_token':
+                n = sum(1 for x in p.monsters() if x.d.eff.get('token'))
+            elif sb[2] == 'per_gy_st':
+                n = sum(1 for x in p.gy if x.d.kind in ('spell', 'trap'))
+            else:
+                n = 0
+            add += sb[1] * n
+        return max(0, v + add)
+
+    # ---------------------------------------------------------- 場を離れる
+    def to_gy(self, c):
+        if c.d.eff.get('token'):
+            self.remove_from_field(c)
+            c.reset()
+            return
+        Game.to_gy(self, c)
+
+    def destroy(self, c, by_cmp=False):
+        p = self.P[c.owner]
+        was_token = bool(c.d.eff.get('token'))
+        own = Game.destroy(self, c, by_cmp)
+        e = c.d.eff
+        acts = list(e.get('on_destroyed', []))
+        if by_cmp:
+            acts += e.get('on_cmp_destroyed', [])
+        if acts and ('dz', c.d.cid) not in p.opt:
+            p.opt.add(('dz', c.d.cid))
+            self.use(p.idx, 'dz_' + c.d.cid)
+            self.do_actions(p, acts, c)
+        if was_token and by_cmp:
+            for m in p.faceup_monsters():
+                ta = m.d.eff.get('on_token_cmp_destroyed')
+                if ta and ('tkd', m.d.cid) not in p.opt:
+                    p.opt.add(('tkd', m.d.cid))
+                    self.use(p.idx, 'tkd_' + m.d.cid)
+                    self.do_actions(p, ta, m)
+        return own
+
+    # ---------------------------------------------------------- 召喚時
+    def on_summon_triggers(self, p, c, how, from_hand):
+        c.tb = {}
+        Game.on_summon_triggers(self, p, c, how, from_hand)
+        e = c.d.eff
+        if not e.get('theme') or c.neg_turn == self.turn:
+            return
+        acts = []
+        if how in ('normal', 'tribute'):
+            acts += e.get('on_ns', [])
+            if how == 'tribute' and getattr(c, 'trib_theme', False):
+                acts += e.get('on_trib_ns', [])
+        if how == 'special':
+            acts += e.get('on_ss', [])
+        if how in ('normal', 'tribute', 'special'):
+            acts += e.get('on_sum', [])
+        if acts and ('sz', c.d.cid) not in p.opt:
+            p.opt.add(('sz', c.d.cid))
+            self.use(p.idx, 'sz_' + c.d.cid)
+            self.do_actions(p, acts, c)
+
+    # ---------------------------------------------------------- アクション
+    def do_actions(self, p, acts, src=None):
+        for a in acts:
+            self.do_action(p, a, src)
+
+    def do_action(self, p, a, src):
+        k = a[0]
+        o = self.P[1 - p.idx]
+        if k == 'ss':           # ('ss', 'hand'|'deck'|'gy'|'hand_gy', filt, n)
+            _, where, f, n = a
+            for _ in range(n):
+                if self.free_mz(p) == 0:
+                    return
+                pools = {'hand': [p.hand], 'deck': [p.deck], 'gy': [p.gy], 'hand_gy': [p.hand, p.gy]}[where]
+                cand = [(x, pl) for pl in pools for x in pl if x.d.kind == 'monster' and match(x, f, src)
+                        and x is not src]
+                if not cand:
+                    return
+                x, pl = max(cand, key=lambda t: _mval(t[0], p.prm))
+                self.summon(p, x, 'special', pref_pos(x), pl)
+                if pl is p.deck:
+                    self.shuffle(p)
+        elif k == 'search':     # ('search', filt, n)
+            _, f, n = a
+            for _ in range(n):
+                cand = [x for x in p.deck if match(x, f, src)]
+                if not cand:
+                    return
+                x = max(cand, key=lambda y: tval(self, p, y))
+                p.deck.remove(x)
+                p.hand.append(x)
+                self.shuffle(p)
+        elif k == 'gy_to_hand':
+            _, f, n = a
+            for _ in range(n):
+                cand = [x for x in p.gy if match(x, f, src) and x is not src]
+                if not cand:
+                    return
+                x = max(cand, key=lambda y: tval(self, p, y))
+                p.gy.remove(x)
+                p.hand.append(x)
+        elif k == 'self_to_hand':
+            if src in p.gy:
+                p.gy.remove(src)
+                p.hand.append(src)
+        elif k == 'draw':
+            self.draw(p, a[1], mandatory=False)
+        elif k == 'mill':
+            self.mill(p, a[1], src)
+        elif k == 'mill_boost':     # ('mill_boost', n, amt) 墓地へ送った魔法・罠1枚につき、src の攻守+amt
+            got = self.mill(p, a[1], src)
+            n = sum(1 for x in got if x.d.kind in ('spell', 'trap'))
+            if n and src in p.monsters():
+                src.tb = getattr(src, 'tb', {}) or {}
+                src.tb['ATK'] = src.tb.get('ATK', 0) + a[2] * n
+                src.tb['DEF'] = src.tb.get('DEF', 0) + a[2] * n
+        elif k == 'reveal_monster':   # デッキの上1枚：モンスターなら手札、違えば墓地
+            if p.deck:
+                x = p.deck.pop()
+                if x.d.kind == 'monster':
+                    p.hand.append(x)
+                else:
+                    p.gy.append(x)
+                    self.on_milled(p, [x])
+        elif k == 'look_pick':      # ('look_pick', n) 上からn枚を見て1枚を手札、残りを墓地
+            got = [p.deck.pop() for _ in range(min(a[1], len(p.deck)))]
+            if got:
+                x = max(got, key=lambda y: tval(self, p, y))
+                got.remove(x)
+                p.hand.append(x)
+                p.gy.extend(got)
+                self.on_milled(p, got)
+        elif k == 'token':          # ('token', n, tokendef)
+            for _ in range(a[1]):
+                if self.free_mz(p) == 0:
+                    return
+                t = Card(a[2], p.idx)
+                self.summon(p, t, 'special', 'ATK', None)
+        elif k == 'destroy_opp':
+            tg = [m for m in o.monsters() if not self.protected(m)]
+            if tg:
+                x = max(tg, key=lambda m: _mval(m, p.prm))
+                self.destroy(x)
+                self.use(p.idx, 'removal')
+        elif k == 'destroy_opp_st':
+            tg = [x for x in o.st]
+            if tg:
+                x = max(tg, key=lambda y: (y.d.kind == 'trap', 'win' in y.d.eff))
+                self.leave_st(x)
+                o.gy.append(x)
+        elif k == 'destroy_all':
+            for q in self.P:
+                for m in list(q.monsters()):
+                    self.destroy(m)
+            self.use(p.idx, 'wipe')
+        elif k == 'gy_to_deck_draw':    # ('gy_to_deck_draw', filt, n_return, n_draw)
+            _, f, nr, nd = a
+            cand = [x for x in p.gy if match(x, f, src)][:nr]
+            for x in cand:
+                p.gy.remove(x)
+                p.deck.append(x)
+            self.shuffle(p)
+            self.draw(p, nd, mandatory=False)
+        elif k == 'discard_draw':      # 手札1枚を捨てて、n枚ドロー（cost は先に）
+            self.draw(p, a[1], mandatory=False)
+            if p.hand:
+                x = min(p.hand, key=lambda y: engine.hand_value(self, p, y))
+                p.hand.remove(x)
+                p.gy.append(x)
+        elif k == 'deck_to_gy':     # ('deck_to_gy', filt) デッキから1枚を墓地へ
+            cand = [x for x in p.deck if match(x, a[1], src)]
+            if cand:
+                x = max(cand, key=lambda y: _mval(y, p.prm))
+                p.deck.remove(x)
+                p.gy.append(x)
+                self.shuffle(p)
+        elif k == 'extra_ns':
+            p.ns_used = False
+            p.opt.add(('xns', 'used'))
+        else:
+            raise ValueError(k)
+
+    def mill(self, p, n, src=None):
+        got = [p.deck.pop() for _ in range(min(n, len(p.deck)))]
+        p.gy.extend(got)
+        self.on_milled(p, got)
+        return got
+
+    def on_milled(self, p, got):
+        for x in got:
+            if 'on_milled' in x.d.eff and ('ml', x.d.cid) not in p.opt:
+                p.opt.add(('ml', x.d.cid))
+                self.use(p.idx, 'milled_' + x.d.cid)
+                self.do_actions(p, x.d.eff['on_milled'], x)
+
+    # ---------------------------------------------------------- 宣言直後の場面
+    def window_cards(self, p, own_turn):
+        res = Game.window_cards(self, p, own_turn)
+        if p.lock_until >= self.turn or own_turn:
+            return res
+        for c in p.hand:
+            if c.d.kind == 'monster' and c.d.eff.get('guard') and ('name', c.d.cid) not in p.opt:
+                res.append(c)
+        return res
+
+    def actions_for(self, p, own_turn):
+        acts = Game.actions_for(self, p, own_turn)
+        seen = set()
+        for card in self.window_cards(p, own_turn):
+            w = card.d.eff.get('win')
+            if w not in ('boost_theme', 'boost_token') or card.d.cid in seen:
+                continue
+            seen.add(card.d.cid)
+            e = card.d.eff
+            ps = []
+            for c, it in self.parts_of(p.idx):
+                if (w == 'boost_theme' and c.d.eff.get('theme') == e.get('theme')) or \
+                        (w == 'boost_token' and c.d.eff.get('token')):
+                    ps.append((c.uid, 'mod', it, e['lv'] if it == 'LV' else e['amt']))
+            if ps:
+                acts.append((card, ps))
+        return acts
+
+    def apply_window(self, p, card, patches):
+        if card.d.eff.get('guard'):
+            p.opt.add(('name', card.d.cid))
+            self.use(p.idx, 'guard_' + card.d.cid)
+        Game.apply_window(self, p, card, patches)
+
+
+# ====================================================================== メインフェイズの CPU
+def has_theme(p):
+    return any('theme' in x.d.eff for x in p.hand + p.st + p.mz + p.extra) or (p.ez is not None and 'theme' in p.ez.d.eff)
+
+
+def cond_ok(g, p, c, cond):
+    if not cond:
+        return True
+    th = c.d.eff.get('theme')
+    o = g.P[1 - p.idx]
+    if 'theme_field' in cond and sum(1 for m in p.monsters() if m.d.eff.get('theme') == th and m is not c) < cond['theme_field']:
+        return False
+    if 'tokens' in cond and sum(1 for m in p.monsters() if m.d.eff.get('token')) < cond['tokens']:
+        return False
+    if cond.get('no_monsters') and p.monsters():
+        return False
+    if cond.get('opp_more') and len(o.monsters()) <= len(p.monsters()):
+        return False
+    if 'gy_theme' in cond and sum(1 for x in p.gy if x.d.eff.get('theme') == th and x is not c) < cond['gy_theme']:
+        return False
+    if 'gy_st' in cond and sum(1 for x in p.gy if x.d.kind in ('spell', 'trap')) < cond['gy_st']:
+        return False
+    if 'hand_le' in cond and len(p.hand) - 1 > cond['hand_le']:
+        return False
+    if 'titan_min' in cond and p.pos < cond['titan_min']:
+        return False
+    if 'opp_min' in cond and len(o.monsters()) < cond['opp_min']:
+        return False
+    if 'discard_theme' in cond and not any(x is not c and x.d.eff.get('theme') == th for x in p.hand):
+        return False
+    return True
+
+
+def act_useful(g, p, a, src):
+    """そのアクションが今やって意味があるか（CPU の判断）"""
+    k = a[0]
+    o = g.P[1 - p.idx]
+    if k == 'ss':
+        pools = {'hand': p.hand, 'deck': p.deck, 'gy': p.gy, 'hand_gy': p.hand + p.gy}[a[1]]
+        return g.free_mz(p) > 0 and any(x.d.kind == 'monster' and match(x, a[2], src) and x is not src for x in pools)
+    if k == 'search':
+        return any(match(x, a[1], src) for x in p.deck)
+    if k == 'gy_to_hand':
+        return any(match(x, a[1], src) and x is not src for x in p.gy)
+    if k in ('draw', 'discard_draw'):
+        return len(p.deck) >= a[1] + 6
+    if k in ('mill', 'look_pick'):
+        return len(p.deck) >= a[1] + 8
+    if k == 'token':
+        return g.free_mz(p) > 0
+    if k == 'destroy_opp':
+        return any(_mval(m, p.prm) >= 1.5 and not g.protected(m) for m in o.monsters())
+    if k == 'destroy_opp_st':
+        return bool(o.st)
+    if k == 'destroy_all':
+        return not p.monsters() and len(o.monsters()) >= 2
+    if k == 'gy_to_deck_draw':
+        return sum(1 for x in p.gy if match(x, a[1], src)) >= a[2] and len(p.deck) >= 5
+    if k == 'deck_to_gy':
+        return any(match(x, a[1], src) for x in p.deck)
+    if k == 'extra_ns':
+        return p.ns_used and ('xns', 'used') not in p.opt and any(
+            x.d.kind == 'monster' and x.d.eff.get('theme') and not x.d.extra for x in p.hand)
+    return True
+
+
+def trib_need(g, p, c):
+    d = c.d
+    e = d.eff
+    if d.lv <= 4 or e.get('no_tribute'):
+        return 0, False
+    if e.get('no_tribute_if') and cond_ok(g, p, c, e['no_tribute_if']):
+        return 0, False
+    need = 1 if d.lv <= 6 else 2
+    if e.get('trib1_theme'):
+        return 1, True     # 同じテーマ1体でよい
+    return need, False
+
+
+def pick_tributes(g, p, c, need, theme_only):
+    th = c.d.eff.get('theme')
+    mons = sorted(p.mz, key=lambda m: _mval(m, p.prm))
+    if theme_only:
+        minlv = c.d.eff.get('trib1_minlv', 5)
+        tm = [m for m in mons if m.d.eff.get('theme') == th and m.d.lv >= minlv]
+        if tm:
+            return tm[:1]
+        need = 2
+    # 2体分になるモンスターを優先
+    dbl = [m for m in mons if m.d.eff.get('double_tribute') and th and m.d.eff.get('theme') == th]
+    if need == 2 and dbl:
+        return [dbl[0]]
+    if len(mons) < need:
+        return None
+    return mons[:need]
+
+
+def act_bonus(g, p, acts, src):
+    b = 0.0
+    for a in acts:
+        if act_useful(g, p, a, src):
+            k = a[0]
+            if k == 'token':
+                b += 0.8 * a[1]
+            elif k == 'draw':
+                b += 0.9 * a[1]
+            else:
+                b += {'ss': 1.2, 'search': 1.0, 'destroy_opp': 1.5, 'destroy_opp_st': 0.6, 'mill': 0.2,
+                      'mill_boost': 0.6, 'gy_to_hand': 0.8, 'reveal_monster': 0.4, 'look_pick': 0.8,
+                      'deck_to_gy': 0.7}.get(k, 0.3)
+    return b
+
+
+def lv_fits(combo, target):
+    """レベル合計がちょうど target になるか（lv_alt を持つモンスターは別のレベルとしても数えられる）"""
+    opts = [m.d.eff.get('lv_alt') or [m.d.lv] for m in combo]
+    return any(sum(x) == target for x in itertools.product(*opts))
+
+
+def theme_main_step(g, p, phase):
+    if not has_theme(p):
+        return _orig_main_step(g, p, phase)
+    turn = g.turn
+    can_spell = p.lock_until < turn
+    # 1) レベル合計で出すEXモンスター
+    if phase == 1 and p.ez is None:
+        exs = sorted([x for x in p.extra if x.d.eff.get('ex_levelsum')], key=lambda x: -x.d.lv)
+        mz = [m for m in p.mz if m.face_up and m.d.eff.get('theme') and not m.d.eff.get('token')]
+        for ex in exs:
+            th = ex.d.eff['theme']
+            pool = [m for m in mz if m.d.eff.get('theme') == th]
+            best = None
+            for r in (2, 3):
+                for combo in itertools.combinations(pool, r):
+                    if sum(1 for m in combo if m.d.eff.get('tuner')) != 1:
+                        continue
+                    if not lv_fits(combo, ex.d.lv):
+                        continue
+                    cost = sum(_mval(m, p.prm) for m in combo)
+                    if best is None or cost < best[0]:
+                        best = (cost, combo)
+                if best:
+                    break
+            if best:
+                cost, combo = best
+                regain = 1.5 if any(match(x, {'theme': th, 'maxlv': 4}) for x in p.gy + list(combo)) and \
+                    any(a[0] == 'ss' and a[1] == 'gy' for a in ex.d.eff.get('on_ss', [])) else 0
+                regain += act_bonus(g, p, [a for a in ex.d.eff.get('on_ss', []) if not (a[0] == 'ss' and a[1] == 'gy')], ex)
+                regain += sum(act_bonus(g, p, m.d.eff.get('on_released_for_ex', []), m) for m in combo)
+                if cost < _mval(ex, p.prm) + regain + 0.5:
+                    for m in combo:
+                        g.release(m)
+                    p.extra.remove(ex)
+                    g.summon(p, ex, 'special', 'ATK', None, ez=True)
+                    g.use(p.idx, 'ex_' + ex.d.cid)
+                    for m in combo:
+                        ra = m.d.eff.get('on_released_for_ex')
+                        if ra and ('rx', m.d.cid) not in p.opt:
+                            p.opt.add(('rx', m.d.cid))
+                            g.use(p.idx, 'rx_' + m.d.cid)
+                            g.do_actions(p, ra, m)
+                    return True
+    # 2) 永続魔法を置く
+    if can_spell and len(p.st) < 5:
+        for c in p.hand:
+            if c.d.kind == 'spell' and c.d.sub == 'continuous' and ('aura' in c.d.eff or 'cont' in c.d.eff) \
+                    and not any(x.d.cid == c.d.cid for x in p.st):
+                p.hand.remove(c)
+                c.set_turn = turn
+                p.st.append(c)
+                return True
+    # 3) 永続魔法の起動効果
+    if can_spell:
+        for c in p.st:
+            ct = c.d.eff.get('cont')
+            if ct and ('ct', c.d.cid) not in p.opt and cond_ok(g, p, c, ct.get('cond')) \
+                    and all(act_useful(g, p, a, c) for a in ct['actions'][:1]):
+                p.opt.add(('ct', c.d.cid))
+                g.use(p.idx, 'ct_' + c.d.cid)
+                g.do_actions(p, ct['actions'], c)
+                return True
+    # 4) 通常魔法
+    if can_spell:
+        for c in sorted([x for x in p.hand if x.d.kind == 'spell' and x.d.sub == 'normal' and 'actions' in x.d.eff],
+                        key=lambda x: x.d.eff.get('prio', 5)):
+            e = c.d.eff
+            if ('name', c.d.cid) in p.opt or not cond_ok(g, p, c, e.get('cond')):
+                continue
+            if not act_useful(g, p, e['actions'][0], c):
+                continue
+            p.opt.add(('name', c.d.cid))
+            p.hand.remove(c)
+            p.gy.append(c)
+            g.use(p.idx, 'sp_' + c.d.cid)
+            g.do_actions(p, e['actions'], c)
+            return True
+    # 5) 手札・墓地から自分を特殊召喚
+    if g.free_mz(p) > 0:
+        for c in sorted(p.hand, key=lambda x: -_mval(x, p.prm)):
+            e = c.d.eff
+            if c.d.kind != 'monster' or 'ss_hand' not in e or ('ssh', c.d.cid) in p.opt:
+                continue
+            if not cond_ok(g, p, c, e['ss_hand']):
+                continue
+            if e['ss_hand'].get('discard_theme'):
+                cost = min([x for x in p.hand if x is not c and x.d.eff.get('theme') == e['theme']],
+                           key=lambda y: tval(g, p, y))
+                p.hand.remove(cost)
+                p.gy.append(cost)
+            p.opt.add(('ssh', c.d.cid))
+            g.use(p.idx, 'ssh_' + c.d.cid)
+            g.summon(p, c, 'special', pref_pos(c), p.hand)
+            return True
+        for c in sorted(p.gy, key=lambda x: -_mval(x, p.prm)):
+            e = c.d.eff
+            if c.d.kind != 'monster' or 'ss_gy' not in e or ('ssg', c.d.cid) in p.opt:
+                continue
+            if not cond_ok(g, p, c, e['ss_gy']):
+                continue
+            if e['ss_gy'].get('discard_theme'):
+                cost = min([x for x in p.hand if x.d.eff.get('theme') == e['theme']], key=lambda y: tval(g, p, y))
+                p.hand.remove(cost)
+                p.gy.append(cost)
+            p.opt.add(('ssg', c.d.cid))
+            g.use(p.idx, 'ssg_' + c.d.cid)
+            g.summon(p, c, 'special', pref_pos(c), p.gy)
+            return True
+    # 6) 通常召喚（テーマのモンスター）
+    if not p.ns_used:
+        best, bestg, bestt, bestth = None, 0.3, [], False
+        for c in p.hand:
+            d = c.d
+            if d.kind != 'monster' or d.extra or d.eff.get('win') == 'hand_join' or d.eff.get('ss_only'):
+                continue
+            need, theme_only = trib_need(g, p, c)
+            trib = []
+            if need:
+                trib = pick_tributes(g, p, c, need, theme_only)
+                if trib is None:
+                    continue
+            elif g.free_mz(p) == 0:
+                continue
+            gain = _mval(c, p.prm) - sum(_mval(t, p.prm) for t in trib)
+            gain += act_bonus(g, p, d.eff.get('on_ns', []) + d.eff.get('on_sum', []), c)
+            tth = bool(trib) and all(t.d.eff.get('theme') == d.eff.get('theme') and d.eff.get('theme') for t in trib)
+            if tth:
+                gain += act_bonus(g, p, d.eff.get('on_trib_ns', []), c)
+                for t in trib:
+                    gain += act_bonus(g, p, t.d.eff.get('on_released_for', []), t)
+            if d.eff.get('guard') and g.P[1 - p.idx].monsters():
+                gain -= 0.6       # 守りに使える札は少し残したい
+            if gain > bestg:
+                best, bestg, bestt, bestth = c, gain, trib, tth
+        if best is not None:
+            p.ns_used = True
+            for t in bestt:
+                ra = t.d.eff.get('on_released_for') if bestth else None
+                g.release(t)
+                if ra and ('rl', t.d.cid) not in p.opt:
+                    p.opt.add(('rl', t.d.cid))
+                    g.use(p.idx, 'rl_' + t.d.cid)
+                    g.do_actions(p, ra, t)
+            best.trib_theme = bestth
+            g.summon(p, best, 'tribute' if bestt else 'normal', 'ATK', p.hand)
+            return True
+    return _orig_main_step(g, p, phase)
+
+
+engine.main_step = theme_main_step

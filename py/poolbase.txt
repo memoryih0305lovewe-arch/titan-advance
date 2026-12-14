@@ -1,0 +1,132 @@
+# -*- coding: utf-8 -*-
+"""カードプールの土台（2026-12-14）
+
+CARDS[cid]  CardDef（シミュ用の効果は eff）
+TEXT[cid]   カードの文（遊戯王OCGの現行書式）
+DISP[cid]   カードの種類の表示（効果モンスター・通常魔法など）
+META[th]    テーマの説明（名前・参考にした動き・戦い方・書き直したところ）
+ORDER[th]   テーマのカードの並び（一覧の順）
+THEMES[th]  シミュ用のデッキ（テーマの札32枚＋守りの札8枚、EX）
+"""
+from cards import CardDef, TRAP_MON, TRAP_MON_ATK, HAND_MON
+
+DEF8 = [TRAP_MON] * 3 + [TRAP_MON_ATK] * 3 + [HAND_MON] * 2
+
+CARDS, TEXT, DISP, META, ORDER, THEMES, COUNTS = {}, {}, {}, {}, {}, {}, {}
+
+OPT = "このカード名の効果は1ターンに1度しか使用できない。\n"
+OPT1 = "このカード名の①の効果は1ターンに1度しか使用できない。\n"
+OPT2 = "このカード名の②の効果は1ターンに1度しか使用できない。\n"
+SSO = "このカード名の①の方法による特殊召喚は1ターンに1度しかできない。\n"
+SPO = "このカード名のカードは1ターンに1枚しか発動できない。\n"
+QUICK = "①：自分の進撃フェイズに、両者の参加宣言の後で発動できる。"
+TRAPO = "①：相手の進撃フェイズに、両者の参加宣言の後で発動できる。"
+ANYW = "①：両者の参加宣言の後で発動できる。"
+NS = "①：このカードが召喚に成功した場合に発動できる。"
+SUM = "①：このカードが召喚・特殊召喚に成功した場合に発動できる。"
+SS = "①：このカードが特殊召喚に成功した場合に発動できる。"
+CD = "①：このカードが三点比較の敗北で破壊された場合に発動できる。"
+
+MON_DISP = {'normal': '通常モンスター', 'effect': '効果モンスター', 'fusion': '融合モンスター',
+            'ritual': '儀式モンスター', 'linked': '連結モンスター'}
+SP_DISP = {'normal': '通常魔法', 'quick': '速攻魔法', 'continuous': '永続魔法', 'equip': '装備魔法',
+           'field': 'フィールド魔法'}
+TR_DISP = {'normal': '通常罠', 'continuous': '永続罠'}
+
+_cur = {'th': None}
+
+
+def theme(th, name, src, ref, plan, changed):
+    _cur['th'] = th
+    META[th] = dict(name=name, src=src, ref=ref, plan=plan, changed=changed)
+    ORDER[th] = []
+
+
+def _add(d, text, disp):
+    assert d.cid not in CARDS, d.cid
+    CARDS[d.cid] = d
+    TEXT[d.cid] = text
+    DISP[d.cid] = disp
+    ORDER.setdefault(_cur['th'], []).append(d.cid)
+    return d
+
+
+def Mo(cid, name, lv, atk, df, text, sub='effect', extra=False, **eff):
+    th = _cur['th']
+    if th and not th.startswith('_'):
+        eff.setdefault('theme', th)
+    simsub = 'effect' if sub in ('ritual', 'linked') else sub
+    d = CardDef(cid, name, 'monster', simsub, lv, atk, df, eff, extra=extra)
+    return _add(d, text, MON_DISP[sub])
+
+
+def Nm(cid, name, lv, atk, df, flavor):
+    return Mo(cid, name, lv, atk, df, f"（通常モンスター）{flavor}", sub='normal')
+
+
+def Sp(cid, name, sub, text, **eff):
+    """魔法。sub は表示用（装備魔法などはシミュでは通常魔法として動かす）"""
+    th = _cur['th']
+    if th and not th.startswith('_'):
+        eff.setdefault('theme', th)
+    simsub = {'equip': 'normal', 'field': 'continuous'}.get(sub, sub)
+    d = CardDef(cid, name, 'spell', simsub, eff=eff)
+    return _add(d, text, SP_DISP[sub])
+
+
+def Tr(cid, name, text, sub='normal', **eff):
+    th = _cur['th']
+    if th and not th.startswith('_'):
+        eff.setdefault('theme', th)
+    if text.startswith(TRAPO) and 'win' in eff:   # 「相手の進撃フェイズに」の罠は相手のターンだけ
+        eff.setdefault('opp_turn_only', True)
+    d = CardDef(cid, name, 'trap', 'normal', eff=eff)
+    return _add(d, text, TR_DISP[sub])
+
+
+def TM(cid, name, lv, atk, df, text, pos='DEF', both=False, **eff):
+    """罠モンスター（宣言の後で、空いている項目に参加する）"""
+    th = _cur['th']
+    if th and not th.startswith('_'):
+        eff.setdefault('theme', th)
+    eff['win'] = 'trap_join'
+    if pos == 'ATK':
+        eff['join_pos'] = 'ATK'
+    if not both:
+        eff['opp_turn_only'] = True
+    d = CardDef(cid, name, 'trap', 'normal', lv, atk, df, eff)
+    return _add(d, text, '通常罠（罠モンスター）')
+
+
+def tm_text(n_kind, lv, atk, df, pos, both=False, extra=''):
+    when = ANYW if both else TRAPO
+    p = '攻撃表示' if pos == 'ATK' else '守備表示'
+    return (when + f"このカードは通常モンスター（{n_kind}・星{lv}・攻{atk}／守{df}）となり、モンスターゾーンに{p}で特殊召喚し、"
+            "参加宣言されていない項目のどれか1つに参加させる（このカードは罠カードとしても扱う）。" + extra)
+
+
+def boost_all(N, amt, lv, own=True):
+    head = QUICK if own else ANYW
+    return head + f"参加宣言している自分の「{N}」モンスター全ての、担当する項目の数値をターン終了時まで{amt}（レベルなら{lv}）上げる。"
+
+
+def boost_one(N, amt, lv, head=QUICK):
+    return head + f"参加宣言している自分の「{N}」モンスター1体の、担当する項目の数値をターン終了時まで{amt}（レベルなら{lv}）上げる。"
+
+
+def weaken(amt, lv, head=TRAPO):
+    return head + f"参加宣言している相手モンスター1体の、担当する項目の数値をターン終了時まで{amt}（レベルなら{lv}）下げる。"
+
+
+def deck(counts, extra=()):
+    th = _cur['th']
+    main = [CARDS[c] for c, n in counts for _ in range(n)]
+    assert len(main) == 32, (th, len(main))
+    THEMES[th] = (main + DEF8, [CARDS[c] for c, n in extra for _ in range(n)])
+    COUNTS[th] = (list(counts), list(extra))
+
+
+def more(th):
+    """すでにあるテーマにカードを足す（シミュのデッキには入れない追加の札）"""
+    _cur['th'] = th
+    ORDER.setdefault(th, [])

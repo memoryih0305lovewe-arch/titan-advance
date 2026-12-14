@@ -1,0 +1,1331 @@
+# -*- coding: utf-8 -*-
+"""TITAN ADVANCE 試作 v0.1 — ルールエンジンとCPU
+（メインチャットの titan-advance/prototype/engine.py の写し。2026-12-14。コードは同じで、説明の一部を省いています）
+"""
+import random
+import numpy as np
+from itertools import product
+
+ITEMS = ('ATK', 'DEF', 'LV')
+IX = {'ATK': 0, 'DEF': 1, 'LV': 2}
+WIN_POS = 7
+
+DEFAULT_OPTS = dict(
+    simultaneous=False,
+    cleanup_triggers=True,
+    first_turn_skip=True,
+    max_turns=80,
+    hand_limit=6,
+    start_hand=5,
+    window_threshold=1.0,
+    whatif_defender_winner_stays=False,
+    whatif_draw_per_turn=1,
+    whatif_ninigi2_summon_turn_only=False, first_blocks_join=False,
+    ff_wide=False,
+    gk_grave=False,
+    vg_normals=False,
+)
+
+ADV_W = 3.0
+WIN_V = 1000.0
+STYLES = {
+    'allin': dict(lam=0.05, mu=0.0, itemw=0.3, ace_ban=False),
+    'conserve': dict(lam=1.0, mu=0.3, itemw=0.0, ace_ban=True),
+    'reader': dict(lam=0.6, mu=0.6, itemw=0.0, ace_ban=False),
+    'smart': dict(lam=0.6, mu=1.2, itemw=0.0, ace_ban=True, nin_val=4.0),
+}
+STYLE_JA = {'allin': '全力型', 'conserve': '温存型', 'reader': '読み型', 'smart': '賢い型'}
+
+
+class GameOver(Exception):
+    def __init__(self, winner, cause):
+        self.winner, self.cause = winner, cause
+
+
+class Card:
+    _n = 0
+
+    def __init__(self, d, owner):
+        Card._n += 1
+        self.uid = Card._n
+        self.d = d
+        self.owner = owner
+        self.reset()
+
+    def reset(self):
+        self.face_up = True
+        self.pos = 'ATK'
+        self.sum_turn = -99
+        self.pchg_turn = -99
+        self.atk_turn = -99
+        self.no_atk_turn = -99
+        self.mods = []
+        self.equips = []
+        self.equipped_to = None
+        self.set_turn = -99
+        self.neg_turn = -99
+        self.perm_atk = 0
+        self.expire_turn = None
+        self.reveal_expire = None
+
+    def __repr__(self):
+        return self.d.name
+
+
+def mval(c, prm=None):
+    d = c.d if isinstance(c, Card) else c
+    if d.eff.get('ninigi'):
+        return (prm or {}).get('nin_val', 0.5)
+    return 0.5 + max(d.atk, d.df) / 1000.0 + d.lv / 10.0
+
+
+def is_ace(c):
+    d = c.d
+    return d.extra or max(d.atk, d.df) >= 2400
+
+
+class Player:
+    def __init__(self, idx, main, extra, style, rng):
+        self.idx = idx
+        self.deck = [Card(d, idx) for d in main]
+        rng.shuffle(self.deck)
+        self.extra = [Card(d, idx) for d in extra]
+        self.hand, self.gy, self.ban, self.triumph = [], [], [], []
+        self.mz, self.ez, self.st, self.fz = [], None, [], None
+        self.pos = 0
+        self.ns_used = False
+        self.opt = set()
+        self.lock_until = -99
+        if isinstance(style, dict):
+            self.prm = style
+            self.style = style.get('name', 'custom')
+        else:
+            self.prm = STYLES[style]
+            self.style = style
+
+    def monsters(self):
+        return self.mz + ([self.ez] if self.ez else [])
+
+    def faceup_monsters(self):
+        return [m for m in self.monsters() if m.face_up]
+
+
+class Game:
+    def __init__(self, deck0, deck1, style0, style1, seed, opts=None, first=0):
+        self.opts = dict(DEFAULT_OPTS)
+        if opts:
+            self.opts.update(opts)
+        self.rng = random.Random(seed)
+        self.P = [Player(0, deck0[0], deck0[1], style0, self.rng), Player(1, deck1[0], deck1[1], style1, self.rng)]
+        self.first = first
+        self.turn = 0
+        self.tp = first
+        self.decl = {}
+        self.tpi = first
+        self.stats = dict(advances=[], empty_losses=[0, 0], battle_kills=[0, 0], window_uses=[0, 0],
+                          triumph=[0, 0], cmp_destroyed=[0, 0])
+        self.log_on = False
+        self.log = []
+
+    # ------------------------------------------------------------------ 基本操作
+    def L(self, *a):
+        if self.log_on:
+            self.log.append(f"T{self.turn} " + ' '.join(str(x) for x in a))
+
+    def draw(self, p, n, mandatory=True):
+        for _ in range(n):
+            if not p.deck:
+                if mandatory:
+                    raise GameOver(1 - p.idx, 'deckout')
+                return
+            p.hand.append(p.deck.pop())
+
+    def shuffle(self, p):
+        self.rng.shuffle(p.deck)
+
+    def free_mz(self, p):
+        return 5 - len(p.mz)
+
+    def remove_from_field(self, c):
+        p = self.P[c.owner]
+        if c in p.mz:
+            p.mz.remove(c)
+        elif p.ez is c:
+            p.ez = None
+        for e in list(c.equips):
+            self.leave_st(e)
+            p.gy.append(e)
+        c.equips = []
+
+    def leave_st(self, s):
+        p = self.P[s.owner]
+        if s in p.st:
+            p.st.remove(s)
+        if p.fz is s:
+            p.fz = None
+        if s.equipped_to is not None:
+            t = s.equipped_to
+            if s in t.equips:
+                t.equips.remove(s)
+        s.reset()
+
+    def to_gy(self, c):
+        p = self.P[c.owner]
+        self.remove_from_field(c)
+        c.reset()
+        if c.d.extra and False:
+            p.extra.append(c)
+        else:
+            p.gy.append(c)
+
+    def destroy(self, c, by_cmp=False):
+        self.to_gy(c)
+        return c.owner if c.d.family else None
+
+    def summon(self, p, c, how, pos='ATK', src=None, ez=False):
+        if src is not None and c in src:
+            src.remove(c)
+        c.reset()
+        c.face_up = True
+        c.pos = pos
+        c.sum_turn = self.turn
+        if ez:
+            p.ez = c
+        else:
+            p.mz.append(c)
+        self.L(p.idx, how, c, pos)
+        from_hand = (src is p.hand)
+        self.on_summon_triggers(p, c, how, from_hand)
+        if p.idx == self.tp:
+            q = self.P[1 - p.idx]
+            gk = next((m for m in q.monsters() if m.d.eff.get('gk') and m.face_up and m.neg_turn != self.turn), None)
+            if gk and ('gk1', 'F08') not in q.opt and self.free_mz(q) > 0:
+                cand = [x for x in q.deck + q.gy + q.ban if x.d.eff.get('girl') and not x.d.extra]
+                if cand:
+                    q.opt.add(('gk1', 'F08'))
+                    x = max(cand, key=lambda y: max(y.d.atk, y.d.df))
+                    src = q.deck if x in q.deck else (q.gy if x in q.gy else q.ban)
+                    self.summon(q, x, 'special', pref_pos(x), src)
+                    if src is q.deck:
+                        self.shuffle(q)
+                    self.use(q.idx, 'gk1')
+
+    # ------------------------------------------------------------------ 誘発（召喚時）
+    def on_summon_triggers(self, p, c, how, from_hand):
+        e = c.d.eff
+        if e.get('step_girl') and how in ('normal', 'tribute') and ('name', c.d.cid) not in p.opt \
+                and self.free_mz(p) > 0:
+            cand = [x for x in p.deck if x.d.eff.get('first_fam') and x.d.cid != c.d.cid]
+            if cand:
+                p.opt.add(('name', c.d.cid))
+                pick = max(cand, key=lambda x: (max(x.d.atk, x.d.df), x.d.lv))
+                if any(x.d.eff.get('gk') for x in p.extra) and p.ez is None:
+                    girls = [x for x in cand if x.d.eff.get('girl')]
+                    other = [m for m in p.mz if m.d.eff.get('first_fam') and not m.d.eff.get('girl') and m is not c]
+                    if girls and other:
+                        pick = girls[0]
+                self.use(p.idx, 'step')
+                self.summon(p, pick, 'special', pref_pos(pick), p.deck)
+                pick.neg_turn = self.turn
+                self.shuffle(p)
+                self.stats['step_calls'] = self.stats.get('step_calls', 0) + 1
+                self.stats.setdefault('step_turns', []).append(self.turn)
+        if 'on_summon_search' in e and how in ('normal', 'tribute', 'special'):
+            key = ('srch', c.d.cid)
+            if key not in p.opt:
+                cand = [x for x in p.deck if x.d.kind == 'monster' and x.d.family and x.d.cid != c.d.cid]
+                if cand:
+                    p.opt.add(key)
+                    pick = ai_pick_search(self, p, cand)
+                    p.deck.remove(pick)
+                    p.hand.append(pick)
+                    self.shuffle(p)
+        if e.get('on_ss_hand_search') and how == 'special' and from_hand:
+            key = ('srch', c.d.cid)
+            if key not in p.opt:
+                cand = [x for x in p.deck if x.d.kind == 'monster' and x.d.family and x.d.cid != c.d.cid]
+                if cand:
+                    p.opt.add(key)
+                    pick = ai_pick_search(self, p, cand)
+                    p.deck.remove(pick)
+                    p.hand.append(pick)
+                    self.shuffle(p)
+        if e.get('on_ns_ss_hand') and how in ('normal', 'tribute'):
+            key = ('ef', c.d.cid)
+            cand = [x for x in p.hand if x.d.kind == 'monster' and x.d.family and not x.d.extra]
+            if key not in p.opt and cand and self.free_mz(p) > 0:
+                p.opt.add(key)
+                pick = max(cand, key=mval)
+                self.summon(p, pick, 'special', pref_pos(pick), p.hand)
+        if e.get('on_ss_revive_normal') and how == 'special':
+            key = ('ef', c.d.cid)
+            cand = [x for x in p.hand + p.gy if x.d.kind == 'monster' and x.d.family and x.d.sub == 'normal']
+            if key not in p.opt and cand and self.free_mz(p) > 0:
+                p.opt.add(key)
+                pick = max(cand, key=mval)
+                self.summon(p, pick, 'special', pref_pos(pick), p.hand if pick in p.hand else p.gy)
+
+    # ------------------------------------------------------------------ 1試合
+    def run(self):
+        for p in self.P:
+            self.draw(p, self.opts['start_hand'], mandatory=False)
+        winner, cause = None, 'cap'
+        try:
+            while True:
+                self.turn += 1
+                if self.turn > self.opts['max_turns']:
+                    break
+                self.play_turn(self.tp)
+                self.tp = 1 - self.tp
+        except GameOver as go:
+            winner, cause = go.winner, go.cause
+        return dict(winner=winner, cause=cause, turns=self.turn if winner is not None else self.opts['max_turns'],
+                    first=self.first, styles=(self.P[0].style, self.P[1].style), pos=(self.P[0].pos, self.P[1].pos),
+                    **self.stats)
+
+    def play_turn(self, i):
+        p = self.P[i]
+        for q in self.P:
+            q.opt = set(k for k in q.opt if k[0] == 'persist')
+        p.ns_used = False
+        skip = self.opts['first_turn_skip'] and self.turn == 1
+        if not skip:
+            self.draw(p, self.opts['whatif_draw_per_turn'], mandatory=True)
+        ai_main(self, p, 1, skip)
+        if not skip:
+            ai_battle(self, p)
+            self.advance_phase(i)
+            ai_main(self, p, 2, False)
+        self.end_phase_expiry()
+        for q in self.P:
+            for m in q.monsters():
+                m.mods = []
+        while len(p.hand) > self.opts['hand_limit']:
+            c = min(p.hand, key=lambda x: hand_value(self, p, x))
+            p.hand.remove(c)
+            p.gy.append(c)
+
+    def check_win(self):
+        t, o = self.P[self.tp], self.P[1 - self.tp]
+        if t.pos >= WIN_POS:
+            raise GameOver(t.idx, 'titan')
+        if o.pos >= WIN_POS:
+            raise GameOver(o.idx, 'titan')
+
+    # ------------------------------------------------------------------ 進撃フェイズ
+    def item_value(self, m, item):
+        d = m.d
+        base = d.atk if item == 'ATK' else d.df if item == 'DEF' else d.lv
+        if item == 'ATK':
+            base += m.perm_atk
+        base += sum(v for it, v in m.mods if it == item)
+        cb = d.eff.get('cmp_bonus')
+        if cb and cb[0] == item:
+            p = self.P[m.owner]
+            if cb[2] == 'other_family':
+                if any(x is not m and x.d.family for x in p.monsters()):
+                    base += cb[1]
+            elif cb[2] == 'distinct3':
+                if len({x.d.cid for x in p.monsters() if x.d.family}) >= 3:
+                    base += cb[1]
+        return max(0, base)
+
+    def legal_items(self, m):
+        return ('ATK', 'LV') if m.pos == 'ATK' else ('DEF', 'LV')
+
+    def enum_options(self, p, ban_aces=False, prm=None, restrict=(), forbid=()):
+        ms = [m for m in p.faceup_monsters()]
+        choices = []
+        for m in ms:
+            ch = [None]
+            if not (ban_aces and is_ace(m)):
+                ch += list(self.legal_items(m))
+            choices.append(ch)
+        decls = list(product(*choices)) if ms else [()]
+        if restrict:
+            decls = [d for d in decls if all(sum(1 for it in d if it == x) <= 1 for x in restrict)]
+        if forbid:
+            decls = [d for d in decls if not any(it == x and self.item_value(m, it) >= v
+                                                 for m, it in zip(ms, d) for x, v in forbid)]
+        K = len(decls)
+        S = np.zeros((K, 3), dtype=np.int64)
+        Vv = np.zeros((K, 3))
+        iv = {(m.uid, it): self.item_value(m, it) for m in ms for it in ITEMS}
+        mv = [mval(m, prm) for m in ms]
+        for k, dcl in enumerate(decls):
+            for j, it in enumerate(dcl):
+                if it is not None:
+                    S[k, IX[it]] += iv[(ms[j].uid, it)]
+                    Vv[k, IX[it]] += mv[j]
+        return ms, decls, S, Vv
+
+    def use(self, pi, key, n=1):
+        u = self.stats.setdefault('use', [{}, {}])
+        u[pi][key] = u[pi][key] + n if key in u[pi] else n
+
+    def release(self, c):
+        p = self.P[c.owner]
+        self.to_gy(c)
+        if c.d.eff.get('pop') and ('name', c.d.cid) not in p.opt:
+            p.opt.add(('name', c.d.cid))
+            self.use(p.idx, 'pop_draw')
+            if p.deck:
+                x = p.deck.pop()
+                p.hand.append(x)
+                if x.d.kind in ('spell', 'trap') and p.deck:
+                    x.reveal_expire = self.turn + 1
+                    p.hand.append(p.deck.pop())
+                    self.use(p.idx, 'pop_reveal')
+
+    def dance2(self, p):
+        if not any(x.d.eff.get('dance') for x in p.st) or ('dance2', 'F09') in p.opt:
+            return
+        o = self.P[1 - p.idx]
+        tg = [x for x in o.st if x is not o.fz]
+        if not tg:
+            return
+        p.opt.add(('dance2', 'F09'))
+        t = max(tg, key=lambda x: (x.d.kind == 'trap', 'win' in x.d.eff))
+        self.leave_st(t)
+        o.gy.append(t)
+        self.use(p.idx, 'dance2')
+
+    def end_phase_expiry(self):
+        for q in self.P:
+            for c in list(q.monsters()):
+                if c.expire_turn == self.turn:
+                    self.to_gy(c)
+            gone = {c.d.cid for c in q.hand + q.st if c.reveal_expire == self.turn}
+            if gone:
+                for c in [c for c in q.hand + q.st if c.d.cid in gone]:
+                    if c in q.hand:
+                        q.hand.remove(c)
+                    else:
+                        self.leave_st(c)
+                    c.reveal_expire = None
+                    q.ban.append(c)
+                    self.use(q.idx, 'pop_banished')
+                    if c.d.eff.get('first_card'):
+                        for gm in q.monsters():
+                            if gm.d.eff.get('golem') and gm.face_up:
+                                gm.perm_atk += 500
+                                self.use(q.idx, 'golem1')
+
+    def gk_slots(self, pi):
+        if pi != self.tpi or self.opts['simultaneous']:
+            return []
+        return [(it, self.item_value(c, it)) for c, it, a in self.decl.values()
+                if c.owner == pi and c.d.eff.get('gk') and c.neg_turn != self.turn and self.valid_part(c, a)]
+
+    def cmp_signs(self, tpi):
+        sums = [[0, 0, 0], [0, 0, 0]]
+        for (o_, it, v) in self.ghosts:
+            sums[o_][IX[it]] += v
+        for uid, (c, it, act) in self.decl.items():
+            if self.valid_part(c, act):
+                sums[c.owner][IX[it]] += self.item_value(c, it)
+        return [int(np.sign(sums[tpi][i] - sums[1 - tpi][i])) for i in range(3)]
+
+    def first_slots(self, pi):
+        if pi != self.tpi or self.opts['simultaneous']:
+            return set()
+        return {it for c, it, a in self.decl.values()
+                if c.owner == pi and c.d.eff.get('first_face') and c.neg_turn != self.turn and self.valid_part(c, a)}
+
+    def protected(self, c):
+        return bool(c.d.eff.get('first_face')) and c.neg_turn != self.turn and c.owner == self.tpi
+
+    def advance_phase(self, tpi):
+        t, o = self.P[tpi], self.P[1 - tpi]
+        self.tpi = tpi
+        self.decl = {}
+        self.ghosts = []
+        dT = choose_first(self, t, o)
+        if self.opts['simultaneous']:
+            dO = choose_first(self, o, t)
+        else:
+            self.set_decl(t, dT)
+            dO = choose_response(self, o, t)
+        self.set_decl(t, dT)
+        if self.gk_slots(tpi):
+            self.use(tpi, 'gk_declared')
+            self.stats.setdefault('gk_turns', []).append(self.turn)
+            nb = sum(1 for x, v in self.gk_slots(tpi) for m in o.faceup_monsters()
+                     if x in self.legal_items(m) and self.item_value(m, x) >= v)
+            if nb:
+                self.use(tpi, 'gk_blocked_monsters', nb)
+            for x, v in self.gk_slots(tpi):
+                assert not any(it == x and self.item_value(m, it) >= v for m, it in zip(*dO) if it), 'GK②違反'
+        fsl = self.first_slots(tpi)
+        if fsl:
+            self.stats['first_active'] = self.stats.get('first_active', 0) + 1
+            for x in fsl:
+                assert sum(1 for it in dO[1] if it == x) <= 1, 'ファースト①違反'
+        self.set_decl(o, dO)
+        self.L('decl', {str(c): it for c, it, a in self.decl.values()})
+        r_pre = self.cmp_signs(tpi)
+        self.window_def_used = False
+        self.window(tpi)
+        r_post = self.cmp_signs(tpi)
+        if self.window_def_used:
+            fl = sum(1 for a, b in zip(r_pre, r_post) if b < a)
+            self.stats['def_flips'] = self.stats.get('def_flips', 0) + fl
+            self.stats['def_net_change'] = self.stats.get('def_net_change', 0) + (sum(r_pre) - sum(r_post))
+        sums = [[0, 0, 0], [0, 0, 0]]
+        cnt = [[0, 0, 0], [0, 0, 0]]
+        parts = []
+        for (o_, it, v) in self.ghosts:
+            sums[o_][IX[it]] += v
+            cnt[o_][IX[it]] += 1
+        for uid, (c, it, act) in self.decl.items():
+            if self.valid_part(c, act):
+                sums[c.owner][IX[it]] += self.item_value(c, it)
+                cnt[c.owner][IX[it]] += 1
+                parts.append((c, it))
+        r = [int(np.sign(sums[tpi][i] - sums[1 - tpi][i])) for i in range(3)]
+        for (o_, it, v) in self.ghosts:
+            if r[IX[it]] * (1 if o_ == tpi else -1) > 0:
+                self.use(o_, 'lady_ghost_won')
+        net = sum(r)
+        for i in range(3):
+            if r[i] < 0 and cnt[tpi][i] == 0:
+                self.stats['empty_losses'][tpi] += 1
+            if r[i] > 0 and cnt[1 - tpi][i] == 0:
+                self.stats['empty_losses'][1 - tpi] += 1
+        self.stats['advances'].append((tpi, net, tuple(cnt[tpi]), tuple(cnt[1 - tpi])))
+        self.stats.setdefault('adv_turns', []).append(self.turn)
+        for c, it in parts:
+            if c.d.cid == 'F04':
+                k = 'giant_tp' if c.owner == tpi else 'giant_def'
+                self.stats[k] = self.stats.get(k, 0) + 1
+        self.L('compare', sums, 'r', r, 'net', net)
+        if net > 0:
+            t.pos += net
+        elif net < 0:
+            o.pos += -net
+        self.check_win()
+        lost_items = {tpi: sum(1 for x in r if x < 0), 1 - tpi: sum(1 for x in r if x > 0)}
+        if self.opts['cleanup_triggers']:
+            for pi in (1 - tpi, tpi):
+                self.after_compare(self.P[pi], parts, lost_items[pi])
+                self.check_win()
+        destroyed_family = {0: 0, 1: 0}
+        for c, it in parts:
+            p = self.P[c.owner]
+            if c not in p.monsters():
+                continue
+            res = r[IX[it]] * (1 if c.owner == tpi else -1)
+            if res > 0 and self.opts['whatif_defender_winner_stays'] and c.owner != tpi:
+                continue
+            if res > 0:
+                self.remove_from_field(c)
+                c.reset()
+                p.triumph.append(c)
+                self.stats['triumph'][c.owner] += 1
+
+            elif res < 0:
+                own = self.destroy(c, by_cmp=True)
+                self.stats['cmp_destroyed'][c.owner] += 1
+                if own is not None:
+                    destroyed_family[own] += 1
+        self.decl = {}
+        self.ghosts = []
+        if self.opts['cleanup_triggers']:
+            for pi in (1 - tpi, tpi):
+                if destroyed_family[pi]:
+                    self.trig_destroyed(self.P[pi])
+        ntri = sum(1 for c, it in parts if c.owner == tpi and c in t.triumph)
+        if ntri >= 2 and any(x.d.eff.get('dance') for x in t.st) and ('dance3', 'F09') not in t.opt and t.ez is None:
+            gk = next((x for x in t.extra if x.d.eff.get('gk')), None)
+            if gk:
+                t.opt.add(('dance3', 'F09'))
+                t.extra.remove(gk)
+                self.summon(t, gk, 'special', 'ATK', None, ez=True)
+                gk.expire_turn = self.turn + 1
+                self.use(tpi, 'dance3')
+
+    def set_decl(self, p, dcl):
+        ms, d = dcl
+        for m, it in zip(ms, d):
+            if it is not None:
+                self.decl[m.uid] = [m, it, True]
+
+    def valid_part(self, c, act):
+        p = self.P[c.owner]
+        return act and c.face_up and c in p.monsters()
+
+    # ------------------------------------------------------------------ 宣言直後の場面
+    def window_cards(self, p, own_turn):
+        if p.lock_until >= self.turn:
+            return []
+        out = []
+        if own_turn:
+            out += [c for c in p.hand if c.d.kind == 'spell' and c.d.sub == 'quick' and 'win' in c.d.eff]
+        # 割り込みの盾兵：自分の進撃でも相手の進撃でも使える（2026-12-15 朱イ里さんの決定）
+        out += [c for c in p.hand if c.d.kind == 'monster' and c.d.eff.get('win') == 'hand_join']
+        out += [c for c in p.st if 'win' in c.d.eff and c.set_turn < self.turn]
+        res = []
+        for c in out:
+            e = c.d.eff
+            if e.get('own_turn_only') and not own_turn:
+                continue
+            if e.get('opp_turn_only') and own_turn:
+                continue
+            if e.get('opt_name') and ('name', c.d.cid) in p.opt:
+                continue
+            res.append(c)
+        return res
+
+    def parts_of(self, pi):
+        return [(c, it) for c, it, a in self.decl.values() if c.owner == pi and self.valid_part(c, a)]
+
+    def actions_for(self, p, own_turn):
+        acts = []
+        seen = set()
+        opp = 1 - p.idx
+        for card in self.window_cards(p, own_turn):
+            if card.d.cid in seen:
+                continue
+            seen.add(card.d.cid)
+            w = card.d.eff['win']
+            e = card.d.eff
+            if w == 'boost_own':
+                for c, it in self.parts_of(p.idx):
+                    dv = e['lv'] if it == 'LV' else e['amt']
+                    acts.append((card, [(c.uid, 'mod', it, dv)]))
+            elif w == 'weaken_opp':
+                for c, it in self.parts_of(opp):
+                    if self.protected(c):
+                        continue
+                    dv = e['lv'] if it == 'LV' else e['amt']
+                    acts.append((card, [(c.uid, 'mod', it, -dv)]))
+            elif w == 'lv_all_own':
+                ps = [(c.uid, 'mod', 'LV', e['lv']) for c, it in self.parts_of(p.idx) if it == 'LV']
+                if ps:
+                    acts.append((card, ps))
+            elif w in ('facedown_opp', 'cancel_opp'):
+                for c, it in self.parts_of(opp):
+                    if self.protected(c):
+                        continue
+                    acts.append((card, [(c.uid, 'remove', w)]))
+            elif w == 'hata':
+                mine = {it for c, it in self.parts_of(p.idx)}
+                for c, it in self.parts_of(opp):
+                    if it in mine and not self.protected(c):
+                        acts.append((card, [(c.uid, 'remove', 'cancel_opp')]))
+            elif w == 'lady':
+                for gc, git in self.parts_of(p.idx):
+                    if not gc.d.eff.get('girl'):
+                        continue
+                    for c, it in self.parts_of(opp):
+                        if self.protected(c):
+                            continue
+                        acts.append((card, [(c.uid, 'remove', 'to_deck'), (gc.uid, 'ghost', git)]))
+            elif w in ('trap_join', 'hand_join'):
+                if self.free_mz(p) == 0:
+                    continue
+                mine = {it for c, it in self.parts_of(p.idx)}
+                block = set()
+                if self.opts.get('first_blocks_join'):
+                    block = self.first_slots(opp)
+                jitems = ('ATK', 'LV') if e.get('join_pos') == 'ATK' else ('DEF', 'LV')
+                for it in jitems:
+                    if w == 'hand_join' and it in mine:
+                        continue
+                    if it in block and any(i2 == it for c2, i2 in self.parts_of(p.idx)):
+                        continue
+                    acts.append((card, [(card.uid, 'join', it, card)]))
+            elif w == 'senjin':
+                for c, it in self.parts_of(p.idx):
+                    new = ('ATK' if c.pos == 'ATK' else 'DEF') if it == 'LV' else 'LV'
+                    acts.append((card, [(c.uid, 'switch', new)]))
+        return acts
+
+    def eval_state(self, viewer, patches=()):
+        pmods, prem, psw = {}, set(), {}
+        for pt in patches:
+            if pt[1] == 'mod':
+                pmods.setdefault(pt[0], []).append((pt[2], pt[3]))
+            elif pt[1] == 'remove':
+                prem.add(pt[0])
+            elif pt[1] == 'switch':
+                psw[pt[0]] = pt[2]
+        S = np.zeros((2, 3), dtype=np.int64)
+        Vv = np.zeros((2, 3))
+        for (o_, it, v) in self.ghosts:
+            S[o_, IX[it]] += v
+        for pt in patches:
+            if pt[1] == 'join':
+                c = pt[3]
+                S[c.owner, IX[pt[2]]] += self.item_value(c, pt[2])
+                Vv[c.owner, IX[pt[2]]] += mval(c, viewer.prm)
+        for uid, (c, it, act) in self.decl.items():
+            if not self.valid_part(c, act) or uid in prem:
+                continue
+            it = psw.get(uid, it)
+            v = self.item_value(c, it) + sum(dv for i2, dv in pmods.get(uid, []) if i2 == it)
+            S[c.owner, IX[it]] += max(0, v)
+            Vv[c.owner, IX[it]] += mval(c, viewer.prm)
+        me, op = viewer.idx, 1 - viewer.idx
+        V = value_matrix(S[me:me + 1], Vv[me:me + 1], S[op:op + 1], Vv[op:op + 1],
+                         viewer.pos, self.P[op].pos, viewer.prm)
+        out = float(V[0, 0])
+        for pt in patches:
+            if pt[1] == 'ghost':
+                gc = self.decl[pt[0]][0]
+                if S[0, IX[pt[2]]] == S[1, IX[pt[2]]]:
+                    sign = 1 if gc.owner == me else -1
+                    out -= sign * (viewer.prm['lam'] if gc.owner == me else viewer.prm['mu']) * mval(gc, viewer.prm)
+        return out
+
+    def window(self, tpi):
+        order = [tpi, 1 - tpi]
+        passes, k, guard = 0, 0, 0
+        while passes < 2 and guard < 20:
+            guard += 1
+            p = self.P[order[k % 2]]
+            own = (p.idx == tpi)
+            base = self.eval_state(p)
+            best, bestv = None, base + self.opts['window_threshold']
+            for card, patches in self.actions_for(p, own):
+                v = self.eval_state(p, patches)
+                if v > bestv:
+                    best, bestv = (card, patches), v
+            if best is None:
+                passes += 1
+            else:
+                passes = 0
+                if not self.try_counter(p, *best):
+                    self.apply_window(p, *best)
+            k += 1
+
+    def ff_trigger(self, c, item, pos, left):
+        p = self.P[c.owner]
+        if c.owner != self.tpi or (not left and not self.opts['ff_wide']):
+            return
+        if p.lock_until >= self.turn or ('name', 'F14') in p.opt:
+            return
+        ff = next((x for x in p.st if x.d.eff.get('ff')), None)
+        if ff is None:
+            return
+        cand = [x for x in p.deck if x.d.kind == 'monster' and not x.d.extra and x.d.atk == c.d.atk]
+        if not cand or self.free_mz(p) == 0:
+            return
+        p.opt.add(('name', 'F14'))
+        self.leave_st(ff)
+        p.gy.append(ff)
+        self.use(p.idx, 'ff')
+        q = self.P[1 - p.idx]
+        ct = next((x for x in q.st if x.d.eff.get('counter') and x.set_turn < self.turn), None)
+        if ct is not None and ('name', ct.d.cid) not in q.opt and q.lock_until < self.turn \
+                and any(m.d.eff.get('first_fam') for m in q.monsters()):
+            q.opt.add(('name', ct.d.cid))
+            self.leave_st(ct)
+            q.gy.append(ct)
+            self.use(q.idx, 'counter')
+            g2 = [x for x in p.gy if x.d.kind == 'monster' and x.d.eff.get('first_fam') and not x.d.extra]
+            if g2 and self.free_mz(p) > 0:
+                x = max(g2, key=lambda y: max(y.d.atk, y.d.df))
+                self.summon(p, x, 'special', pref_pos(x), p.gy)
+                self.use(p.idx, 'ff2')
+            return
+        joined = []
+        for x in list(cand):
+            if self.free_mz(p) == 0:
+                break
+            self.summon(p, x, 'special', pos, p.deck)
+            x.neg_turn = self.turn
+            joined.append(x)
+        self.shuffle(p)
+        ok = [x for x in joined if item in self.legal_items(x)]
+        if ok:
+            x = max(ok, key=lambda y: self.item_value(y, item))
+            self.decl[x.uid] = [x, item, True]
+            self.use(p.idx, 'ff_join')
+        self.use(p.idx, 'ff_monsters', len(joined))
+
+    def try_counter(self, p, card, patches):
+        if card.d.kind != 'trap':
+            return False
+        q = self.P[1 - p.idx]
+        if q.lock_until >= self.turn:
+            return False
+        ct = next((x for x in q.st if x.d.eff.get('counter') and x.set_turn < self.turn), None)
+        if ct is None or ('name', ct.d.cid) in q.opt:
+            return False
+        if not any(m.d.eff.get('first_fam') for m in q.monsters()):
+            return False
+        if self.eval_state(q, patches) > self.eval_state(q) - 0.5:
+            return False
+        q.opt.add(('name', ct.d.cid))
+        self.leave_st(ct)
+        q.gy.append(ct)
+        if card in p.hand:
+            p.hand.remove(card)
+        else:
+            self.leave_st(card)
+        p.gy.append(card)
+        self.use(q.idx, 'counter')
+        if p.idx != self.tpi:
+            self.use(q.idx, 'counter_on_def_trap')
+        return True
+
+    def apply_window(self, p, card, patches):
+        self.stats['window_uses'][p.idx] += 1
+        if card.d.eff.get('opt_name'):
+            p.opt.add(('name', card.d.cid))
+        kind = card.d.eff.get('win')
+        if kind == 'lady':
+            if card.d.eff.get('opt_name'):
+                p.opt.add(('name', card.d.cid))
+            if card in p.hand:
+                p.hand.remove(card)
+            else:
+                self.leave_st(card)
+            p.gy.append(card)
+            self.stats['window_uses'][p.idx] += 1
+            self.use(p.idx, 'lady')
+            self.stats.setdefault('lady_turns', []).append(self.turn)
+            (ouid, _, _), (guid, _, git) = patches
+            oc, oit, _ = self.decl.pop(ouid)
+            opos = oc.pos
+            q = self.P[oc.owner]
+            self.remove_from_field(oc)
+            oc.reset()
+            q.deck.append(oc)
+            self.shuffle(q)
+            gc = self.decl.pop(guid)[0]
+            self.ghosts.append((gc.owner, git, self.item_value(gc, git)))
+            self.release(gc)
+            self.ff_trigger(oc, oit, opos, True)
+            return
+        self.stats.setdefault('def_uses', {})
+        if p.idx != self.tpi:
+            kk = kind + ('_atk' if card.d.eff.get('join_pos') == 'ATK' else '')
+            self.stats['def_uses'][kk] = self.stats['def_uses'].get(kk, 0) + 1
+            self.window_def_used = True
+        if kind in ('trap_join', 'hand_join'):
+            it = patches[0][2]
+            if card in p.hand:
+                p.hand.remove(card)
+            else:
+                self.leave_st(card)
+            card.reset()
+            card.face_up, card.pos, card.sum_turn = True, card.d.eff.get('join_pos', 'DEF'), self.turn
+            p.mz.append(card)
+            self.decl[card.uid] = [card, it, True]
+            self.L(p.idx, 'joins', card, it)
+            return
+        if card in p.hand:
+            p.hand.remove(card)
+        else:
+            self.leave_st(card)
+        p.gy.append(card)
+        self.L(p.idx, 'uses', card, patches)
+        for pt in patches:
+            c = self.decl[pt[0]][0]
+            if pt[1] == 'mod':
+                c.mods.append((pt[2], pt[3]))
+            elif pt[1] == 'remove':
+                opos, oit = c.pos, self.decl[pt[0]][1]
+                if pt[2] == 'facedown_opp':
+                    c.face_up = False
+                    c.pos = 'DEF'
+                    c.pchg_turn = self.turn
+                else:
+                    self.decl[pt[0]][2] = False
+                self.ff_trigger(c, oit, opos, False)
+            elif pt[1] == 'switch':
+                self.decl[pt[0]][1] = pt[2]
+
+    # ------------------------------------------------------------------ 比較終了後・片付けの効果
+    def after_compare(self, p, parts, lost_n):
+        for c, it in parts:
+            if c.owner == p.idx and c.d.eff.get('ninigi') and c in p.monsters():
+                self.remove_from_field(c)
+                c.reset()
+                p.extra.append(c)
+                for cid in ('M01', 'M02', 'M03'):
+                    x = next((y for y in p.gy if y.d.cid == cid), None)
+                    if x:
+                        p.gy.remove(x)
+                        p.deck.append(x)
+                self.shuffle(p)
+                self.L(p.idx, 'ninigi returns')
+        locked = p.lock_until >= self.turn
+        if lost_n >= 2 and not locked:
+            f = p.fz
+            nin = next((x for x in p.extra if x.d.eff.get('ninigi')), None)
+            if f is not None and f.d.eff.get('saiden') and ('ef', 'S03') not in p.opt and nin and p.ez is None:
+                p.opt.add(('ef', 'S03'))
+                self.leave_st(f)
+                p.deck.append(f)
+                self.shuffle(p)
+                p.extra.remove(nin)
+                self.summon(p, nin, 'special', 'ATK', None, ez=True)
+            s = next((x for x in p.st if x.d.eff.get('saiki') and x.set_turn < self.turn), None)
+            if s is not None and ('name', 'T12') not in p.opt and (p.gy or p.ban):
+                p.opt.add(('name', 'T12'))
+                self.leave_st(s)
+                p.gy.append(s)
+                for x in p.gy + p.ban:
+                    (p.extra if x.d.extra else p.deck).append(x)
+                p.gy, p.ban = [], []
+                self.shuffle(p)
+                self.draw(p, 2, mandatory=False)
+                self.L(p.idx, 'saiki')
+
+    def trig_destroyed(self, p):
+        if p.lock_until >= self.turn or ('name', 'T11') in p.opt:
+            return
+        s = next((x for x in p.st if x.d.eff.get('keishou') and x.set_turn < self.turn), None)
+        k = next((x for x in p.deck if x.d.cid == 'M01'), None)
+        if s and k and self.free_mz(p) > 0:
+            p.opt.add(('name', 'T11'))
+            self.leave_st(s)
+            p.gy.append(s)
+            self.summon(p, k, 'special', 'ATK', p.deck)
+            self.shuffle(p)
+
+
+# ====================================================================== CPU の評価
+def value_matrix(my_s, my_v, op_s, op_v, my_pos, op_pos, prm):
+    r = np.sign(my_s[:, None, :] - op_s[None, :, :])
+    net = r.sum(2)
+    my_adv = np.maximum(net, 0)
+    op_adv = np.maximum(-net, 0)
+    nz = (r != 0)
+    my_lost = (my_v[:, None, :] * nz).sum(2)
+    op_lost = (op_v[None, :, :] * nz).sum(2)
+    won = (r > 0).sum(2)
+    lost = (r < 0).sum(2)
+    V = ADV_W * (my_adv - op_adv) - prm['lam'] * my_lost + prm['mu'] * op_lost + prm['itemw'] * (won - lost)
+    V = V + WIN_V * ((my_pos + my_adv) >= WIN_POS) - WIN_V * ((op_pos + op_adv) >= WIN_POS)
+    return V
+
+
+def choose_first(g, me, op):
+    def best(ban):
+        ms, decls, S, Vv = g.enum_options(me, ban, me.prm)
+        _, odecls, S2, V2 = g.enum_options(op, False, me.prm)
+        V = value_matrix(S, Vv, S2, V2, me.pos, op.pos, me.prm)
+        fsp = not g.opts['simultaneous'] and any(m.d.eff.get('first_face') and m.neg_turn != g.turn for m in ms)
+        gkp = not g.opts['simultaneous'] and any(m.d.eff.get('gk') and m.neg_turn != g.turn for m in ms)
+        if fsp or gkp:
+            bad = np.zeros(V.shape, dtype=bool)
+            oms = op.faceup_monsters()
+            if fsp:
+                fs = np.zeros((len(decls), 3), dtype=bool)
+                for k, d in enumerate(decls):
+                    for m, it in zip(ms, d):
+                        if it is not None and m.d.eff.get('first_face') and m.neg_turn != g.turn:
+                            fs[k, IX[it]] = True
+                oc = np.zeros((len(odecls), 3), dtype=np.int64)
+                for k, d in enumerate(odecls):
+                    for it in d:
+                        if it is not None:
+                            oc[k, IX[it]] += 1
+                bad |= (fs[:, None, :] & (oc[None, :, :] > 1)).any(2)
+            if gkp:
+                gv = np.full((len(decls), 3), np.inf)
+                for k, d in enumerate(decls):
+                    for m, it in zip(ms, d):
+                        if it is not None and m.d.eff.get('gk') and m.neg_turn != g.turn:
+                            gv[k, IX[it]] = g.item_value(m, it)
+                om = np.full((len(odecls), 3), -np.inf)
+                for k, d in enumerate(odecls):
+                    for m, it in zip(oms, d):
+                        if it is not None:
+                            om[k, IX[it]] = max(om[k, IX[it]], g.item_value(m, it))
+                bad |= (om[None, :, :] >= gv[:, None, :]).any(2)
+            V = np.where(bad, np.inf, V)
+            Vm = np.where(bad, np.nan, V)
+            with np.errstate(all='ignore'):
+                score = V.min(1) + 0.001 * np.nan_to_num(np.nanmean(Vm, 1))
+            k = int(np.argmax(score))
+            return (ms, decls[k]), float(V.min(1)[k])
+        score = V.min(1) + 0.001 * V.mean(1)
+        k = int(np.argmax(score))
+        return (ms, decls[k]), float(V.min(1)[k])
+    if me.prm['ace_ban']:
+        d, v = best(True)
+        if v < WIN_V / 2:
+            d2, v2 = best(False)
+            if v2 >= WIN_V / 2:
+                return d2
+        return d
+    return best(False)[0]
+
+
+def choose_response(g, me, op):
+    S2 = np.zeros((1, 3), dtype=np.int64)
+    V2 = np.zeros((1, 3))
+    for uid, (c, it, act) in g.decl.items():
+        if c.owner == op.idx:
+            S2[0, IX[it]] += g.item_value(c, it)
+            V2[0, IX[it]] += mval(c, me.prm)
+
+    rs = g.first_slots(op.idx)
+    fb = g.gk_slots(op.idx)
+
+    def best(ban):
+        ms, decls, S, Vv = g.enum_options(me, ban, me.prm, restrict=rs, forbid=fb)
+        V = value_matrix(S, Vv, S2, V2, me.pos, op.pos, me.prm)[:, 0]
+        k = int(np.argmax(V))
+        return (ms, decls[k]), float(V[k])
+    if me.prm['ace_ban']:
+        d, v = best(True)
+        if v < WIN_V / 2:
+            d2, v2 = best(False)
+            if v2 >= WIN_V / 2:
+                return d2
+        return d
+    return best(False)[0]
+
+
+# ====================================================================== CPU のメイン・バトル
+def pref_pos(c):
+    return 'DEF' if c.d.df > c.d.atk else 'ATK'
+
+
+def hand_value(g, p, c):
+    d = c.d
+    if d.kind == 'monster':
+        return mval(c)
+    if d.sub == 'equip':
+        return 0.5
+    if d.eff.get('search_card'):
+        return 1.2 if any(x.d.cid == d.eff['search_card'] for x in p.deck) else 0.1
+    if d.eff.get('saiden'):
+        return 1.0 if p.fz is None else 0.2
+    if d.eff.get('kagura'):
+        return 0.6
+    return 1.5
+
+
+def ai_pick_search(g, p, cand):
+    names_hand = {x.d.cid for x in p.hand}
+    names_field = {x.d.cid for x in p.monsters()}
+
+    def score(x):
+        s = mval(x)
+        if x.d.cid not in names_hand:
+            s += 1.0
+        if x.d.cid in ('M02', 'M03') and x.d.cid not in names_field:
+            s += 1.0
+        if x.d.eff.get('ss_hand_if_family') or x.d.eff.get('ss_hand_if_distinct'):
+            s += 0.8
+        return s
+    return max(cand, key=score)
+
+
+def can_activate_spell(g, p):
+    return p.lock_until < g.turn
+
+
+def ai_main(g, p, phase, first_turn):
+    turn = g.turn
+    for _ in range(40):
+        if not main_step(g, p, phase):
+            break
+    if phase == 1:
+        for m in p.monsters():
+            if m.sum_turn == turn or m.pchg_turn == turn:
+                continue
+            if not m.face_up:
+                m.face_up, m.pos, m.pchg_turn = True, 'ATK', turn
+                g.on_summon_triggers(p, m, 'flip', False)
+                continue
+            want = pref_pos(m)
+            if want != m.pos:
+                m.pos, m.pchg_turn = want, turn
+    for c in list(p.hand):
+        if len(p.st) >= 5:
+            break
+        if c.d.kind == 'trap' or (c.d.sub == 'quick' and (phase == 2 or first_turn)):
+            p.hand.remove(c)
+            c.set_turn = turn
+            p.st.append(c)
+
+
+def main_step(g, p, phase):
+    turn = g.turn
+    fam_on = [m for m in p.monsters() if m.d.family]
+    if can_activate_spell(g, p):
+        for c in p.hand:
+            e = c.d.eff
+            if e.get('search_card') and ('name', c.d.cid) not in p.opt:
+                tgt = next((x for x in p.deck if x.d.cid == e['search_card']), None)
+                if tgt:
+                    p.opt.add(('name', c.d.cid))
+                    p.hand.remove(c); p.gy.append(c)
+                    p.deck.remove(tgt); p.hand.append(tgt); g.shuffle(p)
+                    return True
+    nin = next((x for x in p.extra if x.d.eff.get('ninigi')), None)
+    if nin and p.ez is None and not any(m.d.eff.get('ninigi') for m in p.monsters()):
+        mats = []
+        for cid in ('M01', 'M02', 'M03'):
+            x = next((m for m in p.mz if m.d.cid == cid and m.face_up), None)
+            if x:
+                mats.append(x)
+        if len(mats) == 3 and phase == 1:
+            for m in mats:
+                g.to_gy(m)
+            p.extra.remove(nin)
+            g.summon(p, nin, 'special', 'ATK', None, ez=True)
+            return True
+    gkc = next((x for x in p.extra if x.d.eff.get('gk')), None)
+    if gkc and g.opts['gk_grave'] and phase == 1 and p.ez is None and ('sum', 'F19') not in p.opt:
+        gm = [x for x in p.gy if x.d.kind == 'monster' and x.d.eff.get('first_fam') and not x.d.extra]
+        if len(gm) >= 2:
+            for x in sorted(gm, key=lambda y: -max(y.d.atk, y.d.df))[:2]:
+                p.gy.remove(x)
+                p.deck.append(x)
+            g.shuffle(p)
+            p.opt.add(('sum', 'F19'))
+            p.extra.remove(gkc)
+            g.summon(p, gkc, 'special', 'ATK', None, ez=True)
+            g.use(p.idx, 'gk_summon')
+            return True
+    if gkc and not g.opts['gk_grave'] and phase == 1 and p.ez is None:
+        fam = sorted([m for m in p.mz if m.face_up and m.d.eff.get('first_fam')], key=lambda m: mval(m, p.prm))
+        girls = [m for m in fam if m.d.eff.get('girl')][:2]
+        rest = [m for m in fam if m not in girls]
+        if len(girls) == 2 and rest:
+            mats = girls + rest[:1]
+            if p.prm.get('first_eager') or sum(mval(m, p.prm) for m in mats) < mval(gkc, p.prm) + 1.5:
+                for m in mats:
+                    g.release(m)
+                p.extra.remove(gkc)
+                g.summon(p, gkc, 'special', 'ATK', None, ez=True)
+                g.use(p.idx, 'gk_summon')
+                g.dance2(p)
+                return True
+    fv = next((x for x in p.extra if x.d.eff.get('vanguard_ex')), None)
+    if fv and phase == 1 and p.ez is None:
+        mats = sorted([m for m in p.mz if m.face_up and m.d.eff.get('first_fam')], key=lambda m: mval(m, p.prm))
+        eager = p.prm.get('first_eager')
+        wait_gk = eager and gkc is not None and not g.opts['gk_grave'] and sum(1 for m in mats if m.d.eff.get('girl')) >= 2
+        if len(mats) >= 2 and not wait_gk and \
+                (eager or mval(mats[0], p.prm) + mval(mats[1], p.prm) < mval(fv, p.prm) + 1.0):
+            for m in mats[:2]:
+                g.release(m)
+            p.extra.remove(fv)
+            g.summon(p, fv, 'special', 'ATK', None, ez=True)
+            g.use(p.idx, 'vanguard_summon')
+            if g.opts['vg_normals']:
+                nm = [x for x in p.deck if x.d.kind == 'monster' and x.d.sub == 'normal' and x.d.eff.get('first_fam')]
+                for x in sorted(nm, key=lambda y: -max(y.d.atk, y.d.df))[:2]:
+                    if g.free_mz(p) == 0:
+                        break
+                    g.summon(p, x, 'special', pref_pos(x), p.deck)
+                    g.use(p.idx, 'vg_normals')
+                g.shuffle(p)
+            g.dance2(p)
+            g.stats['vanguard_summons'] = g.stats.get('vanguard_summons', 0) + 1
+            if any(t == g.turn for t in g.stats.get('step_turns', [])):
+                g.stats['vanguard_after_step'] = g.stats.get('vanguard_after_step', 0) + 1
+            return True
+    for m in p.monsters():
+        if m.d.eff.get('ninigi') and m.face_up:
+            if phase == 1 and ('ef2', 'E01') not in p.opt and g.free_mz(p) > 0 and \
+                    not (g.opts['whatif_ninigi2_summon_turn_only'] and m.sum_turn != turn):
+                p.opt.add(('ef2', 'E01'))
+                picked = set()
+                for _ in range(2):
+                    cand = [x for x in p.deck if x.d.kind == 'monster' and x.d.family and x.d.cid not in picked]
+                    if not cand or g.free_mz(p) == 0:
+                        break
+                    x = ai_pick_search(g, p, cand)
+                    picked.add(x.d.cid)
+                    g.summon(p, x, 'special', pref_pos(x), p.deck)
+                    x.no_atk_turn = turn
+                g.shuffle(p)
+                return True
+            if ('ef1', 'E01') not in p.opt:
+                cand = [x for x in p.gy if x.d.family]
+                if cand:
+                    p.opt.add(('ef1', 'E01'))
+                    x = max(cand, key=lambda y: hand_value(g, p, y))
+                    p.gy.remove(x); p.hand.append(x)
+                    return True
+    for c in sorted(p.hand, key=lambda x: -mval(x)):
+        e = c.d.eff
+        if c.d.kind != 'monster' or g.free_mz(p) == 0:
+            continue
+        key = ('ss', c.d.cid)
+        if key in p.opt or e.get('spell_lock'):
+            continue
+        ok = False
+        if e.get('ss_hand_if_family') and fam_on:
+            ok = True
+        if e.get('ss_hand_if_monsters') and len(p.monsters()) >= e['ss_hand_if_monsters']:
+            ok = True
+        if ok:
+            p.opt.add(key)
+            g.summon(p, c, 'special', pref_pos(c), p.hand)
+            return True
+    if can_activate_spell(g, p) and not any(x.d.eff.get('dance') for x in p.st) and len(p.st) < 5:
+        dc = next((x for x in p.hand if x.d.eff.get('dance')), None)
+        if dc:
+            p.hand.remove(dc); dc.set_turn = turn; p.st.append(dc)
+            return True
+    if any(x.d.eff.get('dance') for x in p.st) and ('dance1', 'F09') not in p.opt and g.free_mz(p) > 0 \
+            and len(p.monsters()) < len(g.P[1 - p.idx].monsters()):
+        cand = [x for x in p.deck + p.gy if x.d.eff.get('girl') and not x.d.extra]
+        if cand:
+            p.opt.add(('dance1', 'F09'))
+            x = max(cand, key=lambda y: max(y.d.atk, y.d.df))
+            src = p.deck if x in p.deck else p.gy
+            g.summon(p, x, 'special', pref_pos(x), src)
+            if src is p.deck:
+                g.shuffle(p)
+            g.use(p.idx, 'dance1')
+            return True
+    if not p.ns_used:
+        best, bestg, bestt = None, 0.3, []
+        mons = sorted(p.mz, key=mval)
+        for c in p.hand:
+            if c.d.kind != 'monster' or c.d.extra or c.d.eff.get('win') == 'hand_join' or c.d.eff.get('ss_only'):
+                continue
+            need = 0 if (c.d.lv <= 4 or c.d.eff.get('no_tribute')) else (1 if c.d.lv <= 6 else 2)
+            if need > len(mons):
+                continue
+            trib = mons[:need]
+            if need == 0 and g.free_mz(p) == 0:
+                continue
+            gain = mval(c) - sum(mval(t) for t in trib)
+            if c.d.eff.get('on_summon_search') and ('srch', c.d.cid) not in p.opt:
+                gain += 1.5
+            if c.d.eff.get('step_girl') and ('name', c.d.cid) not in p.opt and \
+                    any(x.d.eff.get('first_fam') and x.d.cid != c.d.cid for x in p.deck):
+                gain += 2.5
+            if c.d.eff.get('on_ns_ss_hand') and any(x is not c and x.d.kind == 'monster' and x.d.family for x in p.hand):
+                gain += 1.5
+            if gain > bestg:
+                best, bestg, bestt = c, gain, trib
+        if best is not None:
+            p.ns_used = True
+            for t in bestt:
+                g.release(t)
+            g.summon(p, best, 'tribute' if bestt else 'normal', 'ATK', p.hand)
+            if len(bestt) >= 2:
+                g.dance2(p)
+            return True
+    if can_activate_spell(g, p):
+        for c in p.hand:
+            if c.d.eff.get('kagura') and ('name', c.d.cid) not in p.opt and len(p.deck) >= 3:
+                others = sorted([x for x in p.hand if x is not c], key=lambda x: hand_value(g, p, x))
+                if len(others) >= 3 and hand_value(g, p, others[1]) <= 1.0:
+                    p.opt.add(('name', c.d.cid))
+                    p.hand.remove(c); p.gy.append(c)
+                    for x in others[:2]:
+                        p.hand.remove(x); p.ban.append(x)
+                    g.draw(p, 3, mandatory=False)
+                    for x in sorted(p.hand, key=lambda x: hand_value(g, p, x))[:2]:
+                        p.hand.remove(x); p.gy.append(x)
+                    return True
+        for c in p.hand:
+            if c.d.sub == 'field' and p.fz is None:
+                p.hand.remove(c); c.set_turn = turn; p.fz = c
+                return True
+        for c in p.hand:
+            if c.d.sub == 'equip' and len(p.st) < 5:
+                tg = [m for m in p.monsters() if m.face_up and m.d.family and m.pos == 'ATK']
+                if tg:
+                    t = max(tg, key=lambda m: m.d.atk)
+                    p.hand.remove(c); c.equipped_to = t; t.equips.append(c); p.st.append(c)
+                    c.set_turn = turn
+                    return True
+    for c in p.hand:
+        e = c.d.eff
+        if e.get('ss_hand_if_distinct') and g.free_mz(p) > 0 and ('ss', c.d.cid) not in p.opt \
+                and len({m.d.cid for m in fam_on}) >= e['ss_hand_if_distinct']:
+            p.opt.add(('ss', c.d.cid))
+            g.summon(p, c, 'special', pref_pos(c), p.hand)
+            p.lock_until = turn + 1
+            return True
+    return False
+
+
+def battle_atk(m):
+    return m.d.atk + m.perm_atk + sum(e.d.eff.get('equip_battle', 0) for e in m.equips)
+
+
+def ai_battle(g, p):
+    o = g.P[1 - p.idx]
+    turn = g.turn
+    attackers = sorted([m for m in p.monsters() if m.face_up and m.pos == 'ATK' and m.no_atk_turn != turn],
+                       key=lambda m: -battle_atk(m))
+    for a in attackers:
+        if a not in p.monsters():
+            continue
+        best, bestg = None, 0.0
+        for t in o.monsters():
+            av = battle_atk(a)
+            if t.pos == 'ATK' and t.face_up:
+                tv = battle_atk(t)
+                if av > tv:
+                    gval = mval(t)
+                elif av == tv:
+                    gval = mval(t) - mval(a)
+                else:
+                    gval = -1
+            else:
+                gval = mval(t) if av > t.d.df else -1
+            if gval > bestg:
+                best, bestg = t, gval
+        if best is None:
+            if not o.monsters() or a.d.eff.get('direct_attack'):
+                a.atk_turn = turn
+                if a.d.eff.get('on_direct_search') and ('ef', a.d.cid) not in p.opt:
+                    cand = [x for x in p.deck if x.d.family]
+                    if cand:
+                        p.opt.add(('ef', a.d.cid))
+                        x = max(cand, key=lambda y: hand_value(g, p, y) + (1 if y.d.cid not in {h.d.cid for h in p.hand} else 0))
+                        p.deck.remove(x); p.hand.append(x); g.shuffle(p)
+                magatama(g, p, a)
+            continue
+        a.atk_turn = turn
+        magatama(g, p, a)
+        t = best
+        if not t.face_up:
+            t.face_up = True
+        av = battle_atk(a)
+        dead = []
+        if t.pos == 'ATK':
+            tv = battle_atk(t)
+            if av > tv:
+                dead = [t]
+            elif av == tv:
+                dead = [t, a]
+            else:
+                dead = [a]
+        elif av > t.d.df:
+            dead = [t]
+        owners = set()
+        for d in dead:
+            own = g.destroy(d)
+            g.stats['battle_kills'][1 - d.owner] += 1
+            if own is not None:
+                owners.add(own)
+        if a.d.eff.get('golem') and t in dead and a not in dead and ('golem2', a.d.cid) not in p.opt:
+            tg = [m for m in o.monsters() if m.d.atk <= t.d.atk]
+            if tg:
+                p.opt.add(('golem2', a.d.cid))
+                x = max(tg, key=mval)
+                own = g.destroy(x)
+                if own is not None:
+                    owners.add(own)
+                g.use(p.idx, 'golem2')
+        for pi in (1 - g.tp, g.tp):
+            if pi in owners:
+                g.trig_destroyed(g.P[pi])
+
+
+def magatama(g, p, a):
+    if any(e.d.eff.get('magatama') for e in a.equips) and ('ef', 'S06') not in p.opt:
+        names = {e.d.cid for e in a.equips}
+        if {'S04', 'S05', 'S06'} <= names:
+            p.opt.add(('ef', 'S06'))
+            g.draw(p, 1, mandatory=False)

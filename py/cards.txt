@@ -1,0 +1,231 @@
+# -*- coding: utf-8 -*-
+"""TITAN ADVANCE 試作 v0.1 — カード定義
+
+GENERIC: 企画書「最初の試作」どおりの40枚（モンスター12種・速攻魔法4種・罠4種、各2枚）。
+         数値は神器化身カード台帳 v0.7 から使えるものを使い、名前は仮。
+V07:     神器化身カード台帳 v0.7 の40枚＋EX1（効果は試作用に簡略化して実装、README参照）。
+
+（メインチャットの titan-advance/prototype/cards.py の写し。2026-12-14）
+"""
+
+
+class CardDef:
+    __slots__ = ('cid', 'name', 'kind', 'sub', 'lv', 'atk', 'df', 'eff', 'family', 'extra')
+
+    def __init__(self, cid, name, kind, sub, lv=0, atk=0, df=0, eff=None, family=False, extra=False):
+        self.cid = cid
+        self.name = name
+        self.kind = kind      # 'monster' / 'spell' / 'trap'
+        self.sub = sub        # monster: 'normal','effect','fusion' / spell: 'normal','quick','field','equip' / trap: 'normal'
+        self.lv, self.atk, self.df = lv, atk, df
+        self.eff = eff or {}
+        self.family = family  # 「神器化身」カードか
+        self.extra = extra
+
+    def __repr__(self):
+        return self.name
+
+
+def M(cid, name, lv, atk, df, eff=None, sub='effect', family=False, extra=False):
+    return CardDef(cid, name, 'monster', sub, lv, atk, df, eff, family, extra)
+
+
+# ---------------------------------------------------------------- 仮デッキ（企画書の構成）
+G = {}
+for d in [
+    # 攻撃力が得意
+    M('G01', '仮・剛腕', 4, 2000, 0, sub='normal'),            # 岩戸 護の数値
+    M('G02', '仮・剣士', 4, 1800, 600, sub='normal'),
+    M('G03', '仮・先鋒', 4, 1600, 700, sub='normal'),          # 草薙 朔夜の数値
+    M('G04', '仮・猛将', 6, 2500, 1200, sub='normal'),         # 上級（リリース1体）
+    # 守備力が得意
+    M('G05', '仮・盾兵', 3, 600, 1800, sub='normal'),          # 八咫 志乃の数値
+    M('G06', '仮・守衛', 4, 800, 2000, sub='normal'),
+    M('G07', '仮・壁', 3, 800, 1600, sub='normal'),            # 雲居 縁の数値
+    M('G08', '仮・城塞', 6, 1200, 2600, sub='normal'),         # 上級（リリース1体）
+    # レベルが得意（リリースなしで召喚できる効果で、高レベルを出しやすくしている）
+    M('G09', '仮・巫女', 5, 1000, 1000, {'no_tribute': True}),
+    M('G10', '仮・長老', 6, 600, 900, {'no_tribute': True}),
+    M('G11', '仮・祭司', 5, 1700, 1000, {'ss_hand_if_monsters': 2}),  # 八坂 珠緒の数値
+    M('G12', '仮・巨像', 7, 500, 500, {'no_tribute': True}),
+    # 速攻魔法（宣言の直後に使う）
+    CardDef('Q01', '仮・気合', 'spell', 'quick', eff={'win': 'boost_own', 'amt': 800, 'lv': 2}),
+    CardDef('Q02', '仮・目くらまし', 'spell', 'quick', eff={'win': 'facedown_opp'}),
+    CardDef('Q03', '仮・号令', 'spell', 'quick', eff={'win': 'lv_all_own', 'lv': 2}),
+    CardDef('Q04', '仮・弱体', 'spell', 'quick', eff={'win': 'weaken_opp', 'amt': 800, 'lv': 2}),
+    # 罠
+    CardDef('T01', '仮・堅守', 'trap', 'normal', eff={'win': 'boost_own', 'amt': 1000, 'lv': 3}),
+    CardDef('T02', '仮・足止め', 'trap', 'normal', eff={'win': 'cancel_opp'}),
+    # 先に宣言した側が得をするカード（台帳 v0.7 の追加候補 X02・X01）
+    CardDef('T03', '神器化身の旗印', 'trap', 'normal', eff={'win': 'hata', 'own_turn_only': True, 'opt_name': True}),
+    CardDef('T04', '神器化身の先陣（罠版）', 'trap', 'normal', eff={'win': 'senjin', 'own_turn_only': True, 'opt_name': True}),
+]:
+    G[d.cid] = d
+
+GENERIC_WITH = [G[c] for c in ['G01', 'G02', 'G03', 'G04', 'G05', 'G06', 'G07', 'G08', 'G09', 'G10', 'G11', 'G12',
+                               'Q01', 'Q02', 'Q03', 'Q04', 'T01', 'T02', 'T03', 'T04'] for _ in range(2)]
+# 先出し報酬カードなし：旗印・先陣の4枚を、堅守・足止めに入れ替え
+GENERIC_WITHOUT = [G[c] for c in ['G01', 'G02', 'G03', 'G04', 'G05', 'G06', 'G07', 'G08', 'G09', 'G10', 'G11', 'G12',
+                                  'Q01', 'Q02', 'Q03', 'Q04', 'T01', 'T02'] for _ in range(2)] + \
+                  [G['T01'], G['T01'], G['T02'], G['T02']]
+
+# ---------------------------------------------------------------- 神器化身 v0.7
+V = {}
+for d in [
+    M('M01', '草薙 朔夜', 4, 1600, 700, {'on_summon_search': 'M01', 'cmp_bonus': ('ATK', 800, 'other_family')}, family=True),
+    M('M02', '八咫 志乃', 3, 600, 1800, {'ss_hand_if_family': 1, 'cmp_bonus': ('DEF', 800, 'other_family')}, family=True),
+    M('M03', '八坂 珠緒', 5, 1700, 1000, {'ss_hand_if_distinct': 2, 'spell_lock': True,
+                                        'cmp_bonus': ('LV', 3, 'distinct3')}, family=True),
+    M('M04', '神代 灯', 2, 800, 1100, {'ss_hand_if_family': 1, 'on_ss_hand_search': 'M04'}, family=True),
+    M('M05', '神門 綾', 3, 900, 1400, {'on_ns_ss_hand': True}, family=True),
+    M('M06', '雲居 縁', 3, 800, 1600, {'on_ss_revive_normal': True}, family=True),
+    M('M07', '岩戸 護', 4, 2000, 0, sub='normal', family=True),
+    M('M08', '高天 大和', 6, 2500, 2600, sub='normal', family=True),
+    M('M09', '風待 凪', 2, 900, 700, {'direct_attack': True, 'on_direct_search': True}, family=True),
+    CardDef('S01', '神器化身の神託', 'spell', 'normal', eff={'search_card': 'M01', 'opt_name': True}, family=True),
+    CardDef('S02', '神器化身の神楽', 'spell', 'normal', eff={'kagura': True, 'opt_name': True}, family=True),
+    CardDef('S03', '神器化身の祭殿', 'spell', 'field', eff={'saiden': True}, family=True),
+    CardDef('S04', '神器化身の草薙剣', 'spell', 'equip', eff={'equip_battle': 700}, family=True),
+    CardDef('S05', '神器化身の八咫鏡', 'spell', 'equip', eff={'equip_battle': 700}, family=True),
+    CardDef('S06', '神器化身の八尺瓊勾玉', 'spell', 'equip', eff={'equip_battle': 700, 'magatama': True}, family=True),
+    CardDef('T11', '神器化身の継承', 'trap', 'normal', eff={'keishou': True, 'opt_name': True}, family=True),
+    CardDef('T12', '神器化身の再起', 'trap', 'normal', eff={'saiki': True, 'opt_name': True}, family=True),
+    M('E01', '天孫ニニギ', 10, 3000, 3000, {'ninigi': True}, sub='fusion', family=True, extra=True),
+]:
+    V[d.cid] = d
+
+_V07_COUNTS = [('M01', 3), ('M02', 3), ('M03', 3), ('M04', 3), ('S01', 3), ('T11', 2), ('M05', 3), ('M06', 3),
+               ('M07', 3), ('M08', 2), ('S02', 3), ('M09', 2), ('S03', 1), ('T12', 3), ('S04', 1), ('S05', 1),
+               ('S06', 1)]
+V07_MAIN = [V[c] for c, n in _V07_COUNTS for _ in range(n)]
+V07_EXTRA = [V['E01']]
+
+# ---- もしもの検証：先出し型テーマ「ファースト」の顔カード（効果は合意済みの①②、数値は仮）
+FIRST = M('F01', 'ファースト（仮・レベル4 1800/1000）', 4, 1800, 1000, {'first_face': True}, sub='effect')
+_gw = list(GENERIC_WITH)
+for cid in ('G02', 'G02', 'G03'):          # 似た数値の下級3枚と入れ替え
+    _gw.remove(G[cid])
+GENERIC_WITH_FIRST = _gw + [FIRST] * 3
+_v7 = list(V07_MAIN)
+for cid in ('M09', 'M09'):                 # 風待 凪2枚と入れ替え
+    _v7.remove(V[cid])
+V07_FIRST = _v7 + [FIRST] * 2
+
+# ---- もしもの検証：守るターンの道具（12/14、効果文は仮）
+TRAP_MON = CardDef('D01', '仮・伏兵の罠（罠モンスター 星4 1000/2000）', 'trap', 'normal', 4, 1000, 2000,
+                   {'win': 'trap_join', 'opp_turn_only': True})
+TRAP_MON_ATK = CardDef('D04', '仮・迎え撃ちの罠（罠モンスター 星4 2000/1000）', 'trap', 'normal', 4, 2000, 1000,
+                       {'win': 'trap_join', 'opp_turn_only': True, 'join_pos': 'ATK'})
+HAND_MON = M('D02', '仮・割り込みの盾兵（星3 800/1600）', 3, 800, 1600, {'win': 'hand_join', 'opt_name': True})
+TRAP_WEAK = CardDef('D03', '仮・迎撃の罠', 'trap', 'normal', eff={'win': 'weaken_opp', 'amt': 800, 'lv': 2})
+FIRST_V = M('F02', 'ファースト・ヴァンガード（星4 1700/1200）', 4, 1700, 1200, {'first_face': True, 'first_fam': True}, sub='effect')
+STEP_GIRL = M('F03', 'ファースト・ステップガール（仮・星4 1000/1000）', 4, 1000, 1000, {'step_girl': True, 'first_fam': True})
+FIRST_GIANT = M('F04', '仮・ファースト・ジャイアント（特殊召喚のみ 星8 2800/2400）', 8, 2800, 2400, {'ss_only': True, 'first_fam': True})
+FIRST_V2 = M('F05', 'ファースト・ヴァンガード（EX 星7 2500/2000）', 7, 2500, 2000,
+             {'first_face': True, 'first_fam': True, 'vanguard_ex': True}, sub='effect', extra=True)
+FIRST_PLAIN = M('X02', '仮・ファースト兵（星4 1000/1000、効果なし）', 4, 1000, 1000, {'first_fam': True}, sub='normal')
+FILLER_4 = M('X01', '仮・効果なし（星4 1000/1000）', 4, 1000, 1000, sub='normal')
+
+_REPL_G = ['Q03', 'Q03', 'Q01', 'Q01', 'G03', 'G03', 'G02', 'G02']   # 守りの札と入れ替える順（攻めの強化札・下級の順）
+_REPL_V = ['S04', 'S05', 'S06', 'M09', 'M09', 'M07', 'M07', 'M07']
+_LOOK = dict(G)
+_LOOK.update(V)
+
+
+def _swap(base, repl, add):
+    out = list(base)
+    for cid in repl[:len(add)]:
+        out.remove(_LOOK[cid])
+    return out + list(add)
+
+
+DEF_PACKS = {
+    'base': [],
+    'A3': [TRAP_MON] * 3,
+    'A6': [TRAP_MON] * 6,
+    'B3': [HAND_MON] * 3,
+    'C3': [TRAP_WEAK] * 3,
+    'MIX8': [TRAP_MON] * 3 + [HAND_MON] * 3 + [TRAP_WEAK] * 2,
+    'AT3': [TRAP_MON_ATK] * 3,
+    'AA6': [TRAP_MON] * 3 + [TRAP_MON_ATK] * 3,
+    'MIXATK8': [TRAP_MON] * 3 + [TRAP_MON_ATK] * 3 + [HAND_MON] * 2,
+}
+DEF_DECKS = {}
+for _k, _pk in DEF_PACKS.items():
+    DEF_DECKS['g_' + _k] = (_swap(GENERIC_WITH, _REPL_G, _pk), [])
+    DEF_DECKS['v_' + _k] = (_swap(V07_MAIN, _REPL_V, _pk), V07_EXTRA)
+_gm = list(DEF_DECKS['g_MIX8'][0])
+for _cid in ('G07', 'G07', 'G05'):
+    _gm.remove(G[_cid])
+DEF_DECKS['g_MIX8_FV'] = (_gm + [FIRST_V] * 3, [])
+_vm = list(DEF_DECKS['v_MIX8'][0])
+for _cid in ('M06', 'M06'):
+    _vm.remove(V[_cid])
+DEF_DECKS['v_MIX8_FV'] = (_vm + [FIRST_V] * 2, V07_EXTRA)
+_gm = list(DEF_DECKS['g_MIXATK8'][0])
+for _cid in ('G07', 'G07', 'G05'):
+    _gm.remove(G[_cid])
+DEF_DECKS['g_MIXATK8_FV'] = (_gm + [FIRST_V] * 3, [])
+_vm = list(DEF_DECKS['v_MIXATK8'][0])
+for _cid in ('M06', 'M06'):
+    _vm.remove(V[_cid])
+DEF_DECKS['v_MIXATK8_FV'] = (_vm + [FIRST_V] * 2, V07_EXTRA)
+_REPL_SG = {'v': ['S02', 'S02', 'S02', 'M06', 'T11'], 'g': ['G12', 'G12', 'G10', 'G10', 'G09']}
+for _p in ('g', 'v'):
+    _base = DEF_DECKS[f'{_p}_MIXATK8_FV']
+    _sw = lambda add: (_swap(_base[0], _REPL_SG[_p], add), _base[1])
+    DEF_DECKS[f'{_p}_SG_with'] = _sw([STEP_GIRL] * 3 + [FIRST_GIANT] * 2)
+    DEF_DECKS[f'{_p}_SG_nogiant'] = _sw([STEP_GIRL] * 3 + [FILLER_4] * 2)
+    DEF_DECKS[f'{_p}_SG_without'] = _sw([FILLER_4] * 5)
+for _p in ('g', 'v'):
+    _base = DEF_DECKS[f'{_p}_MIXATK8']
+    _ex = list(_base[1]) + [FIRST_V2] * 2
+    _sw = lambda add: (_swap(_base[0], _REPL_SG[_p], add), _ex)
+    DEF_DECKS[f'{_p}_SG2_with'] = _sw([STEP_GIRL] * 3 + [FIRST_GIANT] * 2)
+    DEF_DECKS[f'{_p}_SG2_nogiant'] = _sw([STEP_GIRL] * 3 + [FIRST_PLAIN] * 2)
+    DEF_DECKS[f'{_p}_SG2_without'] = _sw([FIRST_PLAIN] * 5)
+for _k, _d in DEF_DECKS.items():
+    assert len(_d[0]) == 40, _k
+
+DECKS = {
+    'generic_with_first': (GENERIC_WITH_FIRST, []),
+    'v07_first': (V07_FIRST, V07_EXTRA),
+    'generic_with': (GENERIC_WITH, []),
+    'generic_without': (GENERIC_WITHOUT, []),
+    'v07': (V07_MAIN, V07_EXTRA),
+}
+DECKS.update(DEF_DECKS)
+
+assert len(GENERIC_WITH_FIRST) == 40 and len(V07_FIRST) == 40 and len(GENERIC_WITH) == 40 and len(GENERIC_WITHOUT) == 40 and len(V07_MAIN) == 40
+
+# ====================================================================== 12/14 確定版「ファースト」9枚
+_FC = {'first_card': True}
+F_STEP = M('F11', 'ファースト・ステップガール', 4, 1500, 1000, {'step_girl': True, 'first_fam': True, 'girl': True, **_FC})
+F_POP = M('F12', 'ファースト・ポップガール', 3, 1000, 1500, {'pop': True, 'first_fam': True, 'girl': True, **_FC})
+F_GOLEM = M('F13', 'ファースト・ゴーレムシューター', 4, 1600, 1800, {'golem': True, 'first_fam': True, **_FC})
+F_FF = CardDef('F14', 'ＦＦ（ファストフォース）・ファースト', 'trap', 'normal', eff={'ff': True, **_FC})
+F_LADY = CardDef('F15', 'レディーファースト', 'spell', 'quick', eff={'win': 'lady', 'own_turn_only': True, 'opt_name': True, **_FC})
+F_COUNTER = CardDef('F16', 'カウンターファースト', 'trap', 'counter', eff={'counter': True, **_FC})
+F_DANCE = CardDef('F17', 'ダンスパーティー', 'spell', 'continuous', eff={'dance': True})
+F_VAN = M('F18', 'ファースト・ヴァンガード', 7, 2500, 2000,
+          {'first_face': True, 'first_fam': True, 'vanguard_ex': True, **_FC}, sub='effect', extra=True)
+F_GK = M('F19', 'ファースト・ガールズナイト', 8, 2600, 2600,
+         {'gk': True, 'first_fam': True, 'girl': True, **_FC}, sub='effect', extra=True)
+FIRST_SET_MAIN = ([F_STEP] * 3 + [F_POP] * 3 + [F_GOLEM] * 3 + [F_FF] * 2 + [F_LADY] * 3 + [F_COUNTER] * 2 + [F_DANCE] * 2
+                  + [TRAP_MON] * 3 + [TRAP_MON_ATK] * 3 + [HAND_MON] * 2
+                  + [V['M07']] * 3 + [V['M08']] * 2
+                  + [G['G06']] * 2 + [G['G05']] * 1 + [G['G09']] * 2 + [G['T01']] * 2 + [G['T02']] * 2)
+FIRST_SET_EXTRA = [F_VAN] * 2 + [F_GK] * 2
+assert len(FIRST_SET_MAIN) == 40
+DECKS['first_set'] = (FIRST_SET_MAIN, FIRST_SET_EXTRA)
+DECKS['first_set_vanilla'] = ([FILLER_4] * 9 + [G['T01']] * 2 + [G['T02']] * 2 + [G['G06']] * 5 + FIRST_SET_MAIN[18:], [])
+assert len(DECKS['first_set_vanilla'][0]) == 40
+
+F_NA = M('F21', '仮・ファースト下級A（通常 星4 1900/1200）', 4, 1900, 1200, {'first_fam': True, **_FC}, sub='normal')
+F_NB = M('F22', '仮・ファースト下級B（通常 星4 1200/1900）', 4, 1200, 1900, {'first_fam': True, **_FC}, sub='normal')
+_fs2 = list(FIRST_SET_MAIN)
+for _cid in ('G06', 'G06', 'G05', 'G09', 'G09', 'M07'):
+    _fs2.remove(_LOOK[_cid])
+FIRST_SET2_MAIN = _fs2 + [F_NA] * 3 + [F_NB] * 3
+assert len(FIRST_SET2_MAIN) == 40
+DECKS['first_set2'] = (FIRST_SET2_MAIN, FIRST_SET_EXTRA)
