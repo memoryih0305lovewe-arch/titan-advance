@@ -8,7 +8,9 @@ from itertools import product
 
 ITEMS = ('ATK', 'DEF', 'LV')
 IX = {'ATK': 0, 'DEF': 1, 'LV': 2}
-WIN_POS = 7
+# 2026-12-15 朱イ里さんの決定「2項目に変える」：比較は攻撃・守備の2項目（レベルの項目なし）、差し引きの点を積んで先に3点で勝ち。
+ITEMS2 = True
+WIN_POS = 3
 
 DEFAULT_OPTS = dict(
     simultaneous=False,
@@ -331,6 +333,8 @@ class Game:
         return max(0, base)
 
     def legal_items(self, m):
+        if ITEMS2:
+            return ('ATK',) if m.pos == 'ATK' else ('DEF',)
         return ('ATK', 'LV') if m.pos == 'ATK' else ('DEF', 'LV')
 
     def enum_options(self, p, ban_aces=False, prm=None, restrict=(), forbid=()):
@@ -629,13 +633,15 @@ class Game:
                 if self.opts.get('first_blocks_join'):
                     block = self.first_slots(opp)
                 jitems = ('ATK', 'LV') if e.get('join_pos') == 'ATK' else ('DEF', 'LV')
+                if ITEMS2:
+                    jitems = jitems[:1]
                 for it in jitems:
                     if w == 'hand_join' and it in mine:
                         continue
                     if it in block and any(i2 == it for c2, i2 in self.parts_of(p.idx)):
                         continue
                     acts.append((card, [(card.uid, 'join', it, card)]))
-            elif w == 'senjin':
+            elif w == 'senjin' and not ITEMS2:      # 項目の入れ替え（レベル⇔攻守）は2項目では使えない
                 for c, it in self.parts_of(p.idx):
                     new = ('ATK' if c.pos == 'ATK' else 'DEF') if it == 'LV' else 'LV'
                     acts.append((card, [(c.uid, 'switch', new)]))

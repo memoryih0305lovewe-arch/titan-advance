@@ -27,7 +27,7 @@ header h1{font-size:14px;margin:0;flex:1;font-weight:800}
 .seg{display:flex;gap:4px;margin-top:4px}
 .seg button{flex:1;border:1px solid var(--line);background:var(--card);border-radius:7px;min-height:40px;font-size:13px}
 .seg button.on{background:var(--me);color:#fff;border-color:var(--me)}
-.sum{display:grid;grid-template-columns:5em repeat(3,minmax(0,1fr));gap:2px 6px;font-size:13px;margin:6px 0;text-align:center}
+.sum{display:grid;grid-template-columns:5em repeat(2,minmax(0,1fr));gap:2px 6px;font-size:13px;margin:6px 0;text-align:center}
 .sum div:first-child,.sum .h{color:var(--sub)}
 .sum .w{color:var(--ok);font-weight:800}.sum .l{color:var(--op)}
 .go{width:100%;min-height:46px;border-radius:10px;border:0;background:var(--me);color:#fff;font-weight:800;font-size:15px;margin-top:6px}
@@ -331,7 +331,7 @@ const IT={ATK:'攻撃力',DEF:'守備力',LV:'レベル'};
 const ITS={ATK:'攻',DEF:'守',LV:'Lv'};
 let py=null,TX={},G=null,cur=null,declSel=null,seenEv=null;
 let playQ=[],playT=null,playN=0,playI=0,playTok=0,cmpOpen=false;
-const KEY='titan-play-v1';
+const KEY='titan-play-v2';
 function save(){try{localStorage.setItem(KEY,JSON.stringify(G))}catch(e){}}
 function loadSaved(){try{return JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){return null}}
 
@@ -461,7 +461,7 @@ function nextPlay(){
   if(x.cmpAt!=null){el.hidden=true;showCmp(x.cmpAt);return}
   playI++;
   const side=x.cls==='turn'?'res':x.who===1?'op':x.who===0?'me':'res';
-  const lab=x.cls==='turn'?'':x.cls==='titan'?(x.who===1?'CPUのタイタン':'あなたのタイタン'):x.who===1?'CPU':x.who===0?'あなた':'';
+  const lab=x.cls==='turn'?'':x.cls==='titan'?(x.who===1?'CPUの点':'あなたの点'):x.who===1?'CPU':x.who===0?'あなた':'';
   const pic=x.c&&TX[x.c]?`<div class="kw pk">${cardFace(fromTX(x.c))}</div>`:'';
   el.innerHTML=`<div class="pb ${side}${x.cls==='turn'?' turn':''}">${pic}<div class="pt">${lab?`<div class="pw">${lab}</div>`:''}<div class="tx">${esc(x.text)}</div></div></div><div class="ph">${playI} / ${playN}　画面をタップで次へ</div><button class="pskip" id="pskip">最後までとばす</button>`;
   el.hidden=false;
@@ -475,10 +475,10 @@ function showCmp(at){
   const c=ev[i].cmp,moves=[];
   for(let j=i+1;j<ev.length;j++){if(ev[j].cls==='cmp'||ev[j].cls==='turn')break;if(ev[j].cls==='titan'||ev[j].cls==='good')moves.push(ev[j])}
   let wins=[0,0];
-  for(let k=0;k<3;k++){const a=c.sums[0][k],b=c.sums[1][k];if(a>b)wins[0]++;else if(b>a)wins[1]++}
+  for(let k=0;k<2;k++){const a=c.sums[0][k],b=c.sums[1][k];if(a>b)wins[0]++;else if(b>a)wins[1]++}
   const tm=moves.filter(m=>m.cls==='titan'),gd=moves.filter(m=>m.cls==='good');
-  const res=(tm.length?tm.map(m=>`<div class="res ${m.who===0?'me':'op'}">${m.who===0?'あなた':'CPU'}の${esc(m.text)}</div>`).join(''):'<div class="res">どちらのタイタンも進みませんでした</div>')+(gd.length?`<div class="st">凱旋：${gd.map(m=>esc((m.who===0?'あなたの':'CPUの')+m.text.replace(' が勝って凱旋（場から離れた）',''))).join('、')}</div>`:'');
-  showModal(`<h3>三点比較の結果</h3><div class="st">勝った項目　あなた ${wins[0]}・CPU ${wins[1]}</div>${cmpTable(c)}${res}<button class="yb" style="width:100%;max-width:none;margin-top:10px" id="cmpgo">${cur.q||playQ.length?'続ける':'結果へ'}</button>`,'dark big',true);
+  const res=(tm.length?tm.map(m=>`<div class="res ${m.who===0?'me':'op'}">${m.who===0?'あなた':'CPU'}が${esc(m.text)}</div>`).join(''):'<div class="res">どちらにも点は入りませんでした</div>')+(gd.length?`<div class="st">凱旋：${gd.map(m=>esc((m.who===0?'あなたの':'CPUの')+m.text.replace(' が勝って凱旋（場から離れた）',''))).join('、')}</div>`:'');
+  showModal(`<h3>二項目比較の結果</h3><div class="st">勝った項目　あなた ${wins[0]}・CPU ${wins[1]}</div>${cmpTable(c)}${res}<button class="yb" style="width:100%;max-width:none;margin-top:10px" id="cmpgo">${cur.q||playQ.length?'続ける':'結果へ'}</button>`,'dark big',true);
   cmpOpen=true;
 }
 function choose(k){G.choices.push(k);save();go()}
@@ -556,17 +556,17 @@ function render(){
   h+=`<div class="pile"><button data-list="op-gy">墓地 ${op.gy.length}</button><button data-list="op-tri">凱旋 ${op.tri.length}</button>${op.ban.length?`<button data-list="op-ban">除外 ${op.ban.length}</button>`:''}</div>`;
   h+=mzOf(op).map(c=>slotH(c,'op',{...flags(c,can,tg),op:1})).join('');
   h+=slotH(op.fz,'ex op',{l:'フィールド',...flags(op.fz,can,tg)});
-  // 4: 真ん中の帯（EXゾーンと進撃マスの一本線。左へ相手、右へ自分）
+  // 4: 真ん中の帯（EXゾーンと点の一本線。左へ相手、右へ自分）
   let tk='';
   const tok=(n,side)=>{
     const p=side==='op'?op.pos:me.pos;
-    const cls=['tk',side,n===7?'gate':'',p===n?'on':p>n?'past':''].join(' ');
-    return `<div class="${cls}">${n===7?'門':n}${p===n?`<b class="pc ${side}">${side==='op'?'▼':'▲'}</b>`:''}</div>`;
+    const cls=['tk',side,n===3?'gate':'',p===n?'on':p>n?'past':''].join(' ');
+    return `<div class="${cls}">${n}${p===n?`<b class="pc ${side}">${side==='op'?'▼':'▲'}</b>`:''}</div>`;
   };
-  for(let n=7;n>=1;n--)tk+=tok(n,'op');
+  for(let n=3;n>=1;n--)tk+=tok(n,'op');
   tk+=`<div class="tk zero${op.pos===0||me.pos===0?' on':''}">0${op.pos===0?'<b class="pc op">▼</b>':''}${me.pos===0?'<b class="pc me">▲</b>':''}</div>`;
-  for(let n=1;n<=7;n++)tk+=tok(n,'me');
-  h+=`<div class="band">${slotH(op.ez,'ex op',{l:'CPU EX',...flags(op.ez,can,tg),op:1})}<div class="track"><div class="tlab"><span class="op">◀ CPUの巨人 ${op.pos}/7</span><span class="me">あなたの巨人 ${me.pos}/7 ▶</span></div><div class="line">${tk}</div></div>${slotH(me.ez,'ex',{l:'EX',...flags(me.ez,can,tg)})}</div>`;
+  for(let n=1;n<=3;n++)tk+=tok(n,'me');
+  h+=`<div class="band">${slotH(op.ez,'ex op',{l:'CPU EX',...flags(op.ez,can,tg),op:1})}<div class="track"><div class="tlab"><span class="op">◀ CPUの点 ${op.pos}/3</span><span class="me">あなたの点 ${me.pos}/3 ▶</span></div><div class="line">${tk}</div></div>${slotH(me.ez,'ex',{l:'EX',...flags(me.ez,can,tg)})}</div>`;
   // 5: 自分のモンスター
   h+=slotH(me.fz,'ex',{l:'フィールド',...flags(me.fz,can,tg)});
   h+=mzOf(me).map(c=>slotH(c,'me',flags(c,can,tg))).join('');
@@ -582,8 +582,8 @@ function render(){
     return `<div class="h${f.sel?' sel':''}" style="margin-left:${i?`min(4px,calc((100% - ${n} * var(--cw)) / ${n-1}))`:'0'};z-index:${i+1}">${cardFace(c,f)}</div>`}).join('')}</div>`;
   $('#field').innerHTML=h;
   // 情報
-  $('#opinfo').innerHTML=`<div class="nm">CPU・${esc(cur.names.opp)}</div><div class="pt">${op.pos}<small>/7</small></div><div class="sub">タイタン・手札${op.hand}${op.lock?'・魔法不可':''}</div>`;
-  $('#meinfo').innerHTML=`<div class="sub">タイタン・手札${n}${me.lock?'・魔法不可':''}</div><div class="pt">${me.pos}<small>/7</small></div><div class="nm">あなた・${esc(cur.names.me)}</div>`;
+  $('#opinfo').innerHTML=`<div class="nm">CPU・${esc(cur.names.opp)}</div><div class="pt">${op.pos}<small>/3</small></div><div class="sub">点・手札${op.hand}${op.lock?'・魔法不可':''}</div>`;
+  $('#meinfo').innerHTML=`<div class="sub">点・手札${n}${me.lock?'・魔法不可':''}</div><div class="pt">${me.pos}<small>/3</small></div><div class="nm">あなた・${esc(cur.names.me)}</div>`;
   const ph=$('#phase');
   ph.innerHTML=`<small>ターン${S.turn}</small>${esc(S.phase||'')}`;
   ph.className='phase'+(S.tp===1?' op':'')+(freeTurn()?' go':'');
@@ -698,18 +698,18 @@ function renderSheet(){
   sh.innerHTML=h;sh.hidden=false;
 }
 function cmpTable(c){
-  const H=['ATK','DEF','LV'];
+  const H=['ATK','DEF'];
   let h=`<table class="cmpt"><tr><th></th>${H.map(i=>`<th>${IT[i]}</th>`).join('')}</tr>`;
   for(const p of [0,1]){
     h+=`<tr><td>${p===0?'あなた':'CPU'}</td>`;
-    for(let i=0;i<3;i++){
+    for(let i=0;i<2;i++){
       const a=c.sums[p][i],b=c.sums[1-p][i];
       const names=c.rows[p].filter(r=>r.it===H[i]).map(r=>short(r.n)+' '+r.v).join('、');
       h+=`<td class="${a>b?'w':''}">${a}${names?'<br><small>'+esc(names)+'</small>':''}</td>`;
     }
     h+='</tr>';
   }
-  h+=`<tr class="rr"><td>勝ち</td>${[0,1,2].map(i=>{const a=c.sums[0][i],b=c.sums[1][i];return `<td class="${a>b?'me':b>a?'op':''}">${a>b?'あなた':b>a?'CPU':'引き分け'}</td>`}).join('')}</tr>`;
+  h+=`<tr class="rr"><td>勝ち</td>${[0,1].map(i=>{const a=c.sums[0][i],b=c.sums[1][i];return `<td class="${a>b?'me':b>a?'op':''}">${a>b?'あなた':b>a?'CPU':'引き分け'}</td>`}).join('')}</tr>`;
   return h+'</table>';
 }
 function declHTML(q){
@@ -723,13 +723,13 @@ function declHTML(q){
     for(const it of m.items)h+=`<button data-d="${i}" data-it="${it}" class="${declSel[i]===it?'on':''}">${IT[it]} ${m.v[it]}</button>`;
     h+='</div></div>';
   });
-  const my=[0,0,0],opp=[0,0,0],K=['ATK','DEF','LV'];
+  const my=[0,0],opp=[0,0],K=['ATK','DEF'];
   q.mons.forEach((m,i)=>{if(declSel[i]!=='-')my[K.indexOf(declSel[i])]+=m.v[declSel[i]]});
   if(q.opp)q.opp.forEach(r=>{opp[K.indexOf(r.it)]+=r.v});
   h+=`<div class="sum"><div></div>${K.map(k=>`<div class="h">${IT[k]}</div>`).join('')}<div>あなた</div>${my.map((v,i)=>`<div class="${q.opp?(v>opp[i]?'w':v<opp[i]?'l':''):''}">${v}</div>`).join('')}`;
   if(q.opp)h+=`<div>CPU</div>${opp.map(v=>`<div>${v}</div>`).join('')}`;
   h+='</div>';
-  if(q.opp){let net=0;for(let i=0;i<3;i++)net+=Math.sign(my[i]-opp[i]);h+=`<div class="note">このままだと：${net>0?'あなたのタイタンが'+net+'マス進む':net<0?'CPUのタイタンが'+(-net)+'マス進む':'どちらも進まない'}（宣言の後に罠や速攻魔法で変わることがあります）</div>`}
+  if(q.opp){let net=0;for(let i=0;i<2;i++)net+=Math.sign(my[i]-opp[i]);h+=`<div class="note">このままだと：${net>0?'あなたに'+net+'点':net<0?'CPUに'+(-net)+'点':'どちらも点は入らない'}（宣言の後に罠や速攻魔法で変わることがあります）</div>`}
   const key=declSel.join('|');const ok=valid.has(key);
   h+=`<button class="go" id="declgo" ${ok?'':'disabled'}>${ok?'この宣言で決める':'この組み合わせは宣言できません'}</button>`;
   return h;
@@ -744,13 +744,13 @@ function closeModal(){$('#modal').classList.remove('on');if(cmpOpen){cmpOpen=fal
 function showEnd(){
   const r=cur.result,w=r.winner;
   const word=w===0?'勝利':w===1?'敗北':'引き分け';
-  const why=r.cause==='titan'?`${w===0?'あなた':'CPU'}のタイタンが7マスに着きました`:r.cause==='deckout'?`${w===0?'CPU':'あなた'}の山札が切れました`:'80ターンで引き分けになりました';
+  const why=r.cause==='titan'?`${w===0?'あなた':'CPU'}が先に3点取りました`:r.cause==='deckout'?`${w===0?'CPU':'あなた'}の山札が切れました`:'80ターンで引き分けになりました';
   showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>`,'end',true);
 }
 function showLog(){
   const ev=cur.ev.slice(-200).reverse();
   const h=ev.map(e=>{
-    if(e.cls==='cmp')return `<div class="ev"><b>三点比較の結果</b>${cmpTable(e.cmp)}</div>`;
+    if(e.cls==='cmp')return `<div class="ev"><b>二項目比較の結果</b>${cmpTable(e.cmp)}</div>`;
     const who=e.who===0?'p0':e.who===1?'p1':'';
     return `<div class="ev ${who} ${e.cls}">${esc((e.who===0?'あなた：':e.who===1?'CPU：':'')+e.text)}</div>`;
   }).join('');
@@ -758,6 +758,7 @@ function showLog(){
 }
 function showHelp(){
   showModal(`<button class="tb close" id="mclose">閉じる</button><h3>遊び方</h3><ul class="howto">
+<li>進撃フェイズは攻撃力と守備力の2項目で比べます。項目ごとに勝った方に1点、差し引きで先に3点取った方の勝ちです。勝ったモンスターは凱旋、負けたモンスターは墓地へ、引き分けは両方場に残ります。</li>
 <li>光っているカードは、いま使えるカードです。タップすると上に説明、下にできることが出ます。</li>
 <li>次のフェイズへは、右の丸いボタン（ターン・フェイズ）を押して選びます。</li>
 <li>バトルでは、攻撃するモンスター → 相手のモンスターの順にタップします。</li>
