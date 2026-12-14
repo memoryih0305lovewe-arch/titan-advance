@@ -71,6 +71,7 @@ header h1{font-size:14px;margin:0;flex:1;font-weight:800}
 body.ingame{overflow:hidden;background:#0b1220}
 body.ingame #hdr{display:none}
 #game{--sl:clamp(112px,16vw,180px);--sr:66px;--sw:var(--sl);--band:46px;
+  --pw:clamp(250px,calc(var(--sl) + (var(--vw) - var(--sl) - var(--sr) - 7.3 * var(--cw) - 18px) / 2 + 1.15 * var(--cw) - 2px),340px);
   --vw:calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right));--vh:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   --ch:clamp(38px,calc((var(--vh) - var(--band) - 26px) / 4.59),100px);
   --cw:min(calc(var(--ch) * 1.6),calc((var(--vw) - var(--sl) - var(--sr) - 34px) / 7.3),124px);
@@ -157,7 +158,9 @@ body.ingame #hdr{display:none}
 .hand .h{position:relative;width:var(--cw);flex:0 0 auto;transition:transform .15s}
 .hand .h.sel{transform:translateY(-12px);z-index:30 !important}
 /* 上の詳しい情報 */
-#detail{position:absolute;top:4px;left:calc(var(--sl) + (var(--vw) - var(--sl) - var(--sr)) / 2);transform:translateX(-50%);width:min(620px,calc(var(--vw) - var(--sl) - var(--sr) - 8px));max-height:46dvh;overflow:auto;z-index:20;background:rgba(10,16,32,.95);border:1px solid #5fb6ff;border-radius:10px;padding:8px 10px;box-shadow:0 6px 18px rgba(0,0,0,.6)}
+/* 説明と選択は左の列に寄せる（場と手札を隠さない） */
+#detail{position:absolute;top:calc(env(safe-area-inset-top) + 4px);left:calc(env(safe-area-inset-left) + 4px);width:var(--pw);max-height:calc(var(--vh) * .42);overflow:auto;z-index:41;background:rgba(10,16,32,.97);border:1px solid #5fb6ff;border-radius:10px;padding:8px 10px;box-shadow:0 6px 18px rgba(0,0,0,.6)}
+#game:not(:has(#sheet:not([hidden]))) #detail{max-height:calc(var(--vh) - 8px)}
 #detail[hidden]{display:none}
 #detail h3{margin:0;font-size:15px;line-height:1.25;padding-right:44px}
 #detail .ty{font-size:11px;opacity:.85;margin:2px 0}
@@ -166,14 +169,15 @@ body.ingame #hdr{display:none}
 #detail pre{white-space:pre-wrap;font:inherit;font-size:12.5px;line-height:1.45;margin:4px 0 0}
 #detail .x{position:absolute;right:6px;top:6px;width:36px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08)}
 /* 下からのシート */
-#sheet{position:absolute;left:calc(var(--sl) + (var(--vw) - var(--sl) - var(--sr)) / 2);transform:translateX(-50%);bottom:0;width:min(760px,calc(var(--vw) - var(--sl) - var(--sr) + 40px));max-height:70dvh;overflow:auto;z-index:15;
-  background:linear-gradient(180deg,rgba(18,28,52,.97),rgba(8,12,24,.98));border:1px solid rgba(95,182,255,.6);border-bottom:0;border-radius:12px 12px 0 0;padding:8px 12px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -6px 22px rgba(0,0,0,.6);color:#e8eefc}
+#sheet{position:absolute;left:calc(env(safe-area-inset-left) + 4px);bottom:calc(env(safe-area-inset-bottom) + 4px);width:var(--pw);max-height:calc(var(--vh) * .56 - 6px);overflow:auto;z-index:40;
+  background:linear-gradient(180deg,rgba(18,28,52,.98),rgba(8,12,24,.99));border:1px solid rgba(95,182,255,.6);border-radius:12px;padding:8px 10px 10px;box-shadow:0 -6px 22px rgba(0,0,0,.6);color:#e8eefc}
+#game:not(:has(#detail:not([hidden]))) #sheet{max-height:calc(var(--vh) - 8px)}
 #sheet[hidden]{display:none}
-#sheet .ttl{text-align:center;font-size:13.5px;font-weight:700;color:#ffd76a;margin:0 30px 6px;line-height:1.35}
+#sheet .ttl{text-align:center;font-size:13px;font-weight:700;color:#ffd76a;margin:0 34px 6px;line-height:1.35}
 #sheet .ttl small{display:block;color:#cfd8ee;font-weight:400;font-size:11.5px}
 #sheet .min{position:absolute;right:6px;top:4px;width:40px;height:30px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);font-size:14px}
-#sheet.small{max-height:none;padding:4px 12px calc(4px + env(safe-area-inset-bottom))}
-#sheet .bar2{display:flex;gap:10px;justify-content:center;margin-top:8px}
+#sheet.small{max-height:none;padding:4px 10px}
+#sheet .bar2{display:flex;gap:8px;justify-content:center;margin-top:8px}
 .yb{flex:1;max-width:260px;min-height:44px;border-radius:6px 14px 6px 14px;border:1.5px solid #c9f24a;background:#05080f;color:#c9f24a !important;font-weight:800;font-size:15px}
 .yb.no{border-color:#9aa4bb;color:#dfe6f5 !important}
 .yb:disabled{opacity:.35}
@@ -190,17 +194,17 @@ body.ingame #hdr{display:none}
 .opt.ex{border-color:#e8c25a;font-weight:700}
 #sheet .note{color:#b9c4dc}
 #sheet .dm{border-color:rgba(255,255,255,.2)}
-#sheet .seg button{border-color:rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#e8eefc}
+#sheet .seg button{border-color:rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#e8eefc;font-size:11.5px;padding:2px;line-height:1.2}
 #sheet .seg button.on{background:#3b74d8;border-color:#a9c8ff}
 #sheet .sum .w{color:#7ef0a0}#sheet .sum .l{color:#ff8f8f}
 #sheet .go{background:#05080f;border:1.5px solid #c9f24a;color:#c9f24a;border-radius:6px 14px 6px 14px}
 #sheet .cmpt td,#sheet .cmpt th{border-color:rgba(255,255,255,.2)}
 #sheet .cmpt .w{color:#7ef0a0}
-.phases{display:flex;align-items:center;justify-content:center;gap:4px;margin:6px 0 4px;flex-wrap:nowrap}
-.phases button{width:50px;height:50px;border-radius:50%;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);font-size:11.5px;font-weight:700;color:#8b95ab !important;flex:0 0 auto}
+.phases{display:flex;align-items:center;justify-content:center;gap:2px;margin:6px 0 4px;flex-wrap:nowrap}
+.phases button{width:38px;height:38px;border-radius:50%;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);font-size:9px;letter-spacing:-.05em;padding:0;font-weight:700;color:#8b95ab !important;flex:0 0 auto}
 .phases button.now{border-color:#ffe066;color:#ffe066 !important;box-shadow:0 0 10px rgba(255,224,102,.5)}
 .phases button.ok{border-color:#dfe6f5;color:#fff !important;background:rgba(95,182,255,.2)}
-.phases i{width:8px;height:2px;background:rgba(255,255,255,.25);flex:0 0 auto}
+.phases i{width:4px;height:2px;background:rgba(255,255,255,.25);flex:0 0 auto}
 #banner{width:100%;flex:0 0 auto;background:rgba(5,10,22,.88);border:1px solid rgba(95,182,255,.6);border-radius:8px;padding:3px 6px;font-size:11px;line-height:1.35;pointer-events:none}
 #banner b{color:#ffd76a;display:block}
 #banner[hidden]{display:none}
@@ -231,7 +235,7 @@ body.ingame #hdr{display:none}
   #ticker{display:none}
   .phase{width:58px;height:58px;font-size:11px}
   .rb{width:44px;height:44px}
-  #detail,#sheet{width:calc(100vw - 8px);max-width:none;left:50%}
+  #detail,#sheet{width:calc(100vw - 8px);max-width:none;left:50%;transform:translateX(-50%)}
   body.ingame.nohint #rot{display:none !important}
   body.ingame #rot{display:flex}
 }
@@ -545,7 +549,8 @@ function render(){
   const rec=cur.ev.filter(e=>e.cls!=='cmp'&&e.text).slice(-4);
   $('#ticker').innerHTML=rec.map(e=>`<div class="${e.who===0?'p0':e.who===1?'p1':''} ${e.cls||''}">${esc((e.who===0?'あなた：':e.who===1?'CPU：':'')+e.text)}</div>`).join('');
   renderBanner();renderSheet();
-  if(selU!=null){const c=findU(selU);if(c&&!c.hidden)showDetail(c.cid,c.uid,true)}
+  if(cur.q&&cur.q.kind==='confirm'&&TX[cur.q.c])showDetail(cur.q.c,cur.q.u,true);
+  else if(selU!=null){const c=findU(selU);if(c&&!c.hidden)showDetail(c.cid,c.uid,true)}
 }
 function renderBanner(){
   const q=cur.q,b=$('#banner');
@@ -590,10 +595,10 @@ function renderSheet(){
     sh.innerHTML=`<div class="bar2"><button class="yb no" id="retry">もう一度</button><button class="yb" id="showend">結果を見る</button></div>`;
     sh.hidden=false;return;
   }
-  const forced=q.kind==='decl'||q.kind==='window'||q.kind==='pick';
+  const forced=q.kind==='decl'||q.kind==='window'||q.kind==='pick'||q.kind==='confirm';
   if(forced&&sheetMin){
     sh.className='small';
-    sh.innerHTML=`<div class="bar2"><button class="yb" id="sheetmax">▲ ${q.kind==='decl'?'参加宣言':q.kind==='window'?'効果の発動':'カードの選択'}に戻る</button></div>`;
+    sh.innerHTML=`<div class="bar2"><button class="yb" id="sheetmax">▲ ${q.kind==='decl'?'参加宣言':q.kind==='window'||q.kind==='confirm'?'効果の発動':'カードの選択'}に戻る</button></div>`;
     sh.hidden=false;return;
   }
   let h='';
@@ -605,6 +610,10 @@ function renderSheet(){
     if(q.cmp)h+=`<details><summary class="note">いまの比較を見る（相手の効果を含む）</summary>${cmpTable(q.cmp)}</details>`;
     h+=`<div class="cards">${os.map(o=>pickTile(o,winSel===o.k,winLabel(o))).join('')}</div>`;
     h+=`<div class="bar2"><button class="yb no" data-k="pass">キャンセル</button><button class="yb" id="wingo" ${winSel?'':'disabled'}>効果発動</button></div>`;
+  }
+  else if(q.kind==='confirm'){
+    h+=`<div class="ttl">${esc(q.prompt)}<small>効果の文は上のパネルに出ています</small></div>`;
+    h+=`<div class="bar2"><button class="yb no" data-k="n">キャンセル</button><button class="yb" data-k="y" id="cfgo">効果発動</button></div>`;
   }
   else if(q.kind==='pick'){
     h+=`<div class="ttl">${esc(q.prompt)}</div>`;
