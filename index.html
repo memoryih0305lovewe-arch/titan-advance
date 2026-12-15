@@ -150,7 +150,7 @@ body.ingame #hdr{display:none}
 .k.art .lv{color:#ffd76a}
 .k.art .st{background:rgba(0,0,0,.55);color:#fff}
 .k.art .st.up{color:#7dff9e}.k.art .st.dn{color:#ff8a8a}
-#detail .dart{float:right;width:min(30%,104px);aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid #8a6a3a;margin:64px 0 4px 8px}
+#detail .dart{float:right;width:min(30%,104px);aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid #8a6a3a;margin:4px 0 4px 8px}
 .k.def{border-style:dashed}.k.def .st::before{content:"守 "}
 .k.back{background:repeating-linear-gradient(45deg,#3b4f86,#3b4f86 5px,#22305a 5px,#22305a 10px);border-color:#8ea6e8;color:#dfe7ff;justify-content:center;align-items:center;text-align:center;font-weight:700}
 .k.back.op{background:repeating-linear-gradient(45deg,#8a3434,#8a3434 5px,#561c1c 5px,#561c1c 10px);border-color:#e59a9a}
@@ -797,7 +797,7 @@ function showDetail(cid,uid,keep){
     if(v&&(v.LV!==t.lv||v.ATK!==t.a||v.DEF!==t.df))sv+=`<div class="ty">元の値：レベル${t.lv}・攻撃力${t.a}・守備力${t.df}</div>`;
   }
   const pos=live&&live.pos?`・${live.up===false?'裏側':''}${live.pos==='ATK'?'攻撃表示':'守備表示'}`:'';
-  $('#detail').innerHTML=`<button class="x" id="dclose">✕</button>${ART[cid]?`<img class="dart" src="${ART[cid]}" alt="">`:''}<h3>${esc(t.n)}</h3><div class="ty">【${esc(kindJa(t))}】${pos}</div>${sv}<pre>${esc(t.text)}</pre>`;
+  $('#detail').innerHTML=`<button class="x" id="dclose">✕</button><h3>${esc(t.n)}</h3><div class="ty">【${esc(kindJa(t))}】${pos}</div>${sv}${ART[cid]?`<img class="dart" src="${ART[cid]}" alt="">`:''}<pre>${esc(t.text)}</pre>`;
   $('#detail').hidden=false;
 }
 function hideDetail(){$('#detail').hidden=true;renderBanner()}
