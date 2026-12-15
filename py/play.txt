@@ -11,7 +11,7 @@ import ext2  # カードプールの効果（英雄譚など）。ext の関数�
 import themes
 import poolbase
 import pool4  # noqa  英雄譚
-import gear  # 歯車 第2版（engine・ext の関数を差し替えるので、下の from import より先に読む）
+import gear  # 歯車 第3版（engine・ext の関数を差し替えるので、下の from import より先に読む）
 from engine import Card, GameOver, IX, ITEMS, pref_pos, battle_atk, magatama, mval
 from ext2 import PoolGame as ThemeGame
 from ext import cond_ok, trib_need, lv_fits, match, tval, act_useful
@@ -272,7 +272,12 @@ class PlayGame(ThemeGame):
         self.E(-1, f"―― ターン{self.turn}：{'あなた' if i == HUMAN else 'CPU'}のターン ――", 'turn')
         if not skip:
             self.phase = 'ドロー'
-            self.draw(p, self.opts['whatif_draw_per_turn'], mandatory=True)
+            if getattr(p, 'skipdraw', False):
+                p.skipdraw = False      # 歯車の好景気の②
+                self.use(p.idx, 'boom_skip')
+                self.E(i, "歯車の好景気の②で、ドローフェイズをスキップした", 'bad')
+            else:
+                self.draw(p, self.opts['whatif_draw_per_turn'], mandatory=True)
         self.phase = 'メイン1'
         engine.ai_main(self, p, 1, skip)
         if not skip:
@@ -283,6 +288,7 @@ class PlayGame(ThemeGame):
             self.phase = 'メイン2'
             engine.ai_main(self, p, 2, False)
         self.phase = 'エンド'
+        gear.boom_end(self, p)
         self.end_phase_expiry()
         for q in self.P:
             for m in q.monsters():
@@ -489,7 +495,7 @@ def human_main_actions(g, p, phase, first_turn):
                 continue
             done.add(c.d.cid)
             acts.append((f"特殊召喚：墓地の {nm(c)}", ('ssg', c)))
-    # 歯車（第2版）
+    # 歯車（第3版）
     acts += gear_actions(g, p, can_spell)
     # 通常召喚・アドバンス召喚
     if not p.ns_used:
@@ -552,6 +558,7 @@ def gear_actions(g, p, can_spell):
         b = next((x for x in p.hand if x.d.eff.get('gearbox')), None)
         if b:
             acts.append((f"永続魔法：{nm(b)} を発動", ('gbox_place', b)))
+    acts += gear3_actions(g, p, can_spell)
     if box is None:
         return acts
     n = gear.gcount(g, p)
@@ -577,6 +584,33 @@ def gear_actions(g, p, can_spell):
                     acts.append((f"効果：{nm(d)} の③（装備した {nm(e)} の効果を使う）", ('g_drv3', d, e)))
     if n >= gear.REV_COST and ('rev', 'box') not in p.opt and any(not g.protected(m) for m in o.monsters()):
         acts.append((f"効果：{nm(box)} の②・逆回転（ギアカウンター{gear.REV_COST}つで相手モンスター1体を手札へ）", ('g_rev', box)))
+    return acts
+
+
+def gear3_actions(g, p, can_spell):
+    """第3版：溶鉱炉・好景気を置く、溶鉱炉①③、好景気①"""
+    acts = []
+    if not can_spell:
+        return acts
+    if len(p.st) < 5:
+        done = set()
+        for c in p.hand:
+            if (c.d.eff.get('furnace') or c.d.eff.get('boom')) and c.d.cid not in done:
+                done.add(c.d.cid)
+                acts.append((f"永続魔法：{nm(c)} を発動", ('g_place', c)))
+    o = g.P[1 - p.idx]
+    sp = gear.spent(g, p)
+    furs = [x for x in p.st if x.d.eff.get('furnace')]
+    if furs:
+        f = furs[0]
+        if sp >= gear.FUR1 and ('fur', 1) not in p.opt and o.deck:
+            acts.append((f"効果：{nm(f)} の①（相手のデッキの一番上を見て、上か下に戻す）", ('g_fur1', f)))
+        if sp >= gear.FUR3:
+            acts.append((f"効果：{nm(f)} の③（このカードを墓地へ送り、2枚ドロー）", ('g_fur3', f)))
+    b = next((x for x in p.st if x.d.eff.get('boom')), None)
+    if b is not None and ('boom',) not in p.opt and gear.machines(p) >= 1:
+        n = gear.machines(p)
+        acts.append((f"効果：{nm(b)} の①（機械族{n}体：ギアカウンター＋1{'、1枚ドロー' if n >= 3 else ''}）", ('g_boom', b)))
     return acts
 
 
@@ -615,10 +649,10 @@ def gear_do(g, p, act):
         mt = pick_card(p, mats, f"{sn}：{'リリースするモンスター' if tier == 'mid' else '墓地へ送る「歯車」モンスター'}を選んでください", sn)
         p.opt.add(('shift', tier))
         if tier == 'mid':
-            gear.gremove(g, p, gear.MID, '中速へバトンタッチ')
+            gear.gremove(g, p, gear.MID, '中速へバトンタッチ', True)
             g.release(mt)
         else:
-            gear.gremove(g, p, gear.COST, '高速へバトンタッチ')
+            gear.gremove(g, p, gear.COST, '高速へバトンタッチ', True)
             g.E(p.idx, f"{nm(mt)} を墓地へ送った", 'bad', mt)
             g.to_gy(mt)
         g.summon(p, x, 'special', 'ATK', src)
@@ -640,6 +674,21 @@ def gear_do(g, p, act):
         g.use(p.idx, 'drive3')
         g.E(p.idx, f"{nm(d)} の③：装備した {nm(e)} の効果を使う", 'spell', d)
         g.do_actions(p, gear.drive_acts(e), e)
+    elif k == 'g_place':
+        gear.place_cont(g, p, act[1])
+        g.E(p.idx, f"永続魔法 {nm(act[1])} を発動", 'spell', act[1])
+    elif k == 'g_fur1':
+        f = act[1]
+        o = g.P[1 - p.idx]
+        top = o.deck[-1]
+        ch = ask('pick', f"{nm(f)}の①：CPUのデッキの一番上は {nm(top)} です。どちらに戻しますか？",
+                 [('top', f"{nm(top)} を一番上に戻す", top.uid, top.d.cid), ('bottom', f"{nm(top)} を一番下に戻す", top.uid, top.d.cid)],
+                 src=nm(f))
+        gear.furnace1(g, p, f, ch == 'bottom')
+    elif k == 'g_fur3':
+        gear.furnace3(g, p, act[1])
+    elif k == 'g_boom':
+        gear.boom1(g, p, act[1])
     elif k == 'g_rev':
         o = g.P[1 - p.idx]
         tg = [m for m in o.monsters() if not g.protected(m)]
@@ -692,6 +741,7 @@ def gear_museum(g, q, m):
 
 
 gear.HOOK['museum'] = gear_museum
+gear.NOKEEP['idx'] = HUMAN    # 好景気で機械族を残すのは CPU だけ
 
 
 def possible(g, p, a, src):
@@ -782,7 +832,7 @@ def human_do(g, p, act):
         m.face_up, m.pos, m.pchg_turn = True, 'ATK', turn
         g.E(p.idx, f"{nm(m)} を反転召喚", '', m)
         g.on_summon_triggers(p, m, 'flip', False)
-    elif k in ('gbox_place', 'g_mid', 'g_high', 'g_drv3', 'g_rev'):
+    elif k in ('gbox_place', 'g_mid', 'g_high', 'g_drv3', 'g_rev', 'g_place', 'g_fur1', 'g_fur3', 'g_boom'):
         gear_do(g, p, act)
     elif k == 'pos':
         m = act[1]
@@ -1043,7 +1093,7 @@ def load_decks():
     return {
         'seiza': ('星座（ストラクチャー）', seiza_sd.DECK),
         'eiyuu': ('英雄譚', poolbase.THEMES['eiyuu']),
-        'haguruma2': ('歯車（第2版・テスト）', gear.DECK),
+        'haguruma2': ('歯車（第3版・テスト）', gear.DECK),
     }
 
 
@@ -1051,7 +1101,7 @@ MY_DECKS = None
 OPP_DECKS = {
     'first': ('ファースト', 'first_set2', {'ff_wide': True}),
     'ninigi': ('ニニギ（v0.7）', 'v07', {}),
-    'haguruma2': ('歯車（第2版・テスト）', gear.DECK, {}),
+    'haguruma2': ('歯車（第3版・テスト）', gear.DECK, {}),
 }
 
 

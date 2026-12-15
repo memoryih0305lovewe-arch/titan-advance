@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""歯車テーマ 第2版（ギアカウンター版）を対戦ページで遊ぶための処理（2026-12-15、対戦アプリ室）
+"""歯車テーマ 第3版（ギアカウンター版）を対戦ページで遊ぶための処理（2026-12-15、対戦アプリ室）
 
-元：テーマ制作室 gear/gear2.py（第2版、勝率42.1%を測った設定）と gear/テーマ構成.md。
-測った時と同じ設定だけを残した（かみ合わせあり・しきい値3と6・高速は6つ取り除く・逆回転3つ・
-ドライブ④の+1000はバトルの戦闘だけ・溶鉱炉と強化案は入れない）。
+元：テーマ制作室 gear/gear2.py と gear/テーマ構成.md の第3版（12-15 03:16 確定、勝率49.0%を測った設定）。
+第2版から 設計2・油差し2・兵隊2・盾2 を抜き、溶鉱炉（永続魔法）3・工房3・好景気2 を入れた40枚。
+測った時と同じ設定（G2_FSP=1 G2_FUR3=3 G2_BKEEP=1）：溶鉱炉は永続魔法で置いたターンから使える、
+③は取り除かれた数3つ以上、好景気が場にある時 CPU は機械族を1体比較に出さずに残す。
+溶鉱炉の②（EXデッキから特殊召喚）は、歯車デッキに EX がないので効果文だけ。
 CPU の動きは gear2.py と同じ。あなたが使うときの選択肢は play.py が出す。
 play.py より先に読み込むこと（engine・ext の関数を差し替えるため）。
 """
@@ -84,35 +86,29 @@ C['HN05'] = M('HN05', '低速歯車スプロケット', 4, 500, 500, gear='low',
 C['HN06'] = M('HN06', '中速歯車ドライブ', 6, 2000, 1800, gear='mid', ss_only=True)
 C['HN07'] = M('HN07', '高速歯車ヴィンテージ', 8, 2800, 2400, gear='high', ss_only=True, museum2=True)
 C['HN08'] = S('HN08', '歯車の組立', 'normal', actions=[('ss', 'deck', {'theme': T, 'maxlv': 4}, 1)], prio=3)
-C['HN09'] = S('HN09', '歯車の設計', 'normal', actions=[('draw', 2)], cond={'theme_field': 2}, prio=1)
-# 旧カードのまま（本部 cardpool の HG13・HG03・HG04 と同じ）
-C['HG13'] = CardDef('HG13', '歯車の油差し', 'spell', 'quick', 0, 0, 0,
-                    dict(theme=T, win='boost_theme', amt=400, lv=1, own_turn_only=True))
-C['HG03'] = CardDef('HG03', '歯車の兵隊', 'monster', 'effect', 3, 800, 800,
-                    dict(theme=T, self_bonus=('ATK', 300, 'per_theme_field')))
-C['HG04'] = CardDef('HG04', '歯車の盾', 'monster', 'effect', 3, 600, 1000,
-                    dict(theme=T, self_bonus=('DEF', 300, 'per_theme_field')))
+# 第3版で足したカード
+C['HN13'] = S('HN13', '歯車の溶鉱炉', 'continuous', furnace=True)
+C['HN15'] = S('HN15', '歯車の工房', 'normal', actions=[('search', {'cid': ['HN01', 'HN13']}, 1)], prio=4)
+C['HN17'] = S('HN17', '歯車の好景気', 'continuous', boom=True)
 
 COUNTS = [('HN01', 3), ('HN02', 3), ('HN03', 3), ('HN04', 3), ('HN05', 3), ('HN06', 3), ('HN07', 3), ('HN08', 3),
-          ('HN09', 2), ('HG13', 2), ('HG03', 2), ('HG04', 2)]
+          ('HN13', 3), ('HN15', 3), ('HN17', 2)]
 _main = [C[c] for c, n in COUNTS for _ in range(n)]
 assert len(_main) == 32
 DECK = (_main + list(pb.DEF8), [])
 
-_ONE = "このカード名の効果は1ターンに1度しか使用できない。\n"
 TEXT = {
-    'HN01': "「歯車の変速機」は自分フィールドに1枚しか表側表示で存在できない。\n①：自分フィールドに「歯車」モンスターが召喚・特殊召喚されるたびに発動する。自分フィールドの「歯車」モンスターの数だけ、このカードにギアカウンターを置く。\n②：1ターンに1度、自分メインフェイズに、このカードのギアカウンターを3つ取り除き、相手フィールドのモンスター1体を対象として発動できる。そのモンスターを持ち主の手札に戻す。",
-    'HN02': "【機械族】\n" + _ONE + "①：このカードが召喚・特殊召喚に成功した場合に発動できる。手札からレベル2以下の「歯車」モンスター1体を特殊召喚する。",
-    'HN03': "【機械族】\nこのカード名の①の方法による特殊召喚は1ターンに1度しかできない。\n①：自分フィールドに機械族モンスターが存在する場合、このカードは手札から特殊召喚できる。",
-    'HN04': "【機械族】\n" + _ONE + "①：このカードが召喚に成功した場合に発動できる。デッキから「低速歯車ラチェット」以外の「歯車」カード1枚を手札に加える。",
-    'HN05': "【機械族】\n" + _ONE + "①：このカードが召喚・特殊召喚に成功した場合に発動できる。デッキからレベル2以下の「歯車」モンスター1体を特殊召喚する。",
-    'HN06': "【機械族】\nこのカードは通常召喚できない。①の方法でのみ特殊召喚できる。このカード名の①の方法による特殊召喚、③の効果はそれぞれ1ターンに1度しかできない。\n①：自分フィールドの「歯車の変速機」のギアカウンターを3つ取り除き、自分フィールドのモンスター1体をリリースして、このカードを手札・デッキから特殊召喚できる。\n②：このカードが特殊召喚に成功した場合に発動できる。自分の墓地・デッキから「歯車」モンスター1体を選び、装備魔法カード扱いとしてこのカードに装備する。\n③：自分メインフェイズに発動できる。このカードの②の効果で装備しているモンスターの「召喚・特殊召喚に成功した場合」の効果1つを選び、その効果を適用する。\n④：このカードの攻撃宣言時に発動する。このカードの攻撃力はバトルフェイズ終了時まで1000アップする。",
-    'HN07': "【機械族】\nこのカードは通常召喚できない。①の方法でのみ特殊召喚できる。このカード名の①の方法による特殊召喚、④の効果はそれぞれ1ターンに1度しかできない。\n①：自分フィールドの「歯車の変速機」のギアカウンターが6つ以上の場合、そのギアカウンターを6つ取り除き、自分フィールドの「歯車」モンスター1体を墓地へ送って、このカードを手札・デッキから特殊召喚できる。\n②：このカードの攻撃力は、自分フィールドの「歯車」モンスターの数×200アップする。\n③：このカードの守備力は、相手フィールドのモンスターの数×200アップする。\n④：このカードの凱旋が確定した場合に発動できる。自分のデッキからカードを3枚選び、裏側で相手に見せ、相手はその中から1枚を選ぶ。そのカードを自分の手札に加え、残りはデッキに戻してシャッフルする。手札に加えたカードが「高速歯車ヴィンテージ」だった場合、相手は手札を1枚選んで捨てる。",
-    'HN08': "このカード名のカードは1ターンに1枚しか発動できない。\n①：デッキからレベル4以下の「歯車」モンスター1体を特殊召喚する。",
-    'HN09': "このカード名のカードは1ターンに1枚しか発動できない。\n①：自分フィールドに「歯車」モンスターが2体以上存在する場合に発動できる。自分はデッキから2枚ドローする。",
-    'HG13': pb.boost_all('歯車', 400, 1),
-    'HG03': "①：このカードの攻撃力は、自分フィールドの他の「歯車」モンスターの数×300アップする。",
-    'HG04': "①：このカードの守備力は、自分フィールドの他の「歯車」モンスターの数×300アップする。",
+    'HN01': "「歯車の変速機」は自分フィールドに1枚しか表側表示で存在できない。\n①：自分フィールドに「歯車」モンスターが召喚・特殊召喚されるたびに発動する。効果：自分フィールドの「歯車」モンスターの数だけ、このカードにギアカウンターを置く。\n②：1ターンに1度、自分メインフェイズに、相手フィールドのモンスター1体を対象として発動できる。コスト：このカードのギアカウンターを3つ取り除く。効果：そのモンスターを持ち主の手札に戻す。",
+    'HN02': "【機械族】\nこのカード名の効果は1ターンに1度しか使用できない。\n①：このカードが召喚・特殊召喚に成功した場合に発動できる。効果：手札からレベル2以下の「歯車」モンスター1体を特殊召喚する。",
+    'HN03': "【機械族】\nこのカード名の①の方法による特殊召喚は1ターンに1度しかできない。\n①：条件：自分フィールドに機械族モンスターが存在する。このカードは手札から特殊召喚できる。",
+    'HN04': "【機械族】\nこのカード名の効果は1ターンに1度しか使用できない。\n①：このカードが召喚に成功した場合に発動できる。効果：デッキから「低速歯車ラチェット」以外の「歯車」カード1枚を手札に加える。",
+    'HN05': "【機械族】\nこのカード名の効果は1ターンに1度しか使用できない。\n①：このカードが召喚・特殊召喚に成功した場合に発動できる。効果：デッキからレベル2以下の「歯車」モンスター1体を特殊召喚する。",
+    'HN06': "【機械族】\nこのカードは通常召喚できない。①の方法でのみ特殊召喚できる。このカード名の①の方法による特殊召喚、③の効果はそれぞれ1ターンに1度しかできない。\n①：コスト：自分フィールドの「歯車の変速機」のギアカウンターを3つ取り除き、自分フィールドのモンスター1体をリリースする。このカードを手札・デッキから特殊召喚できる。\n②：このカードが特殊召喚に成功した場合に発動できる。効果：自分の墓地・デッキから「歯車」モンスター1体を選び、装備魔法カード扱いとしてこのカードに装備する。\n③：自分メインフェイズに発動できる。効果：このカードの②の効果で装備しているモンスターの「召喚・特殊召喚に成功した場合」の効果1つを選び、その効果を適用する。\n④：このカードの攻撃宣言時に発動する。効果：このカードの攻撃力はバトルフェイズ終了時まで1000アップする。",
+    'HN07': "【機械族】\nこのカードは通常召喚できない。①の方法でのみ特殊召喚できる。このカード名の①の方法による特殊召喚、④の効果はそれぞれ1ターンに1度しかできない。\n①：条件：自分フィールドの「歯車の変速機」のギアカウンターが6つ以上。コスト：そのギアカウンターを6つ取り除き、自分フィールドの「歯車」モンスター1体を墓地へ送る。このカードを手札・デッキから特殊召喚できる。\n②：このカードの攻撃力は、自分フィールドの「歯車」モンスターの数×200アップする。\n③：このカードの守備力は、相手フィールドのモンスターの数×200アップする。\n④：このカードの凱旋が確定した場合に発動できる（確定した瞬間に1度だけ。凱旋ゾーンの中からは発動しない）。効果：自分のデッキからカードを3枚選び、裏側で相手に見せ、相手はその中から1枚を選ぶ。そのカードを自分の手札に加え、残りはデッキに戻してシャッフルする。手札に加えたカードが「高速歯車ヴィンテージ」だった場合、相手は手札を1枚選んで捨てる。",
+    'HN08': "このカード名のカードは1ターンに1枚しか発動できない。\n①：効果：デッキからレベル4以下の「歯車」モンスター1体を特殊召喚する。",
+    'HN13': "①②③の数え方：このターンに、自分の「歯車」モンスターの効果で取り除かれたギアカウンターの数（溶鉱炉は自分でカウンターを払わない）。①②はそれぞれ1ターンに1度。\n①：条件：取り除かれた数が1つ以上。効果：相手のデッキの一番上を見て、デッキの一番上か一番下に戻す。\n②：条件：取り除かれた数が2つ以上。効果：EXデッキからモンスター1体を特殊召喚する。召喚条件は無視しない（特殊召喚に制限があるモンスターは出せない）。\n③：条件：取り除かれた数が3つ以上。コスト：このカードを墓地へ送る。効果：自分はデッキから2枚ドローする。",
+    'HN15': "このカード名のカードは1ターンに1枚しか発動できない。\n①：効果：デッキから「歯車の変速機」または「歯車の溶鉱炉」1枚を手札に加える。",
+    'HN17': "①：自分メインフェイズに1度、発動できる。条件：自分フィールドの機械族モンスターの数を数える（払わない）。効果：1体以上なら、「歯車の変速機」にギアカウンターを1つ置く。3体以上なら、さらに自分は1枚ドローする。\n②：自分のエンドフェイズに、自分フィールドに機械族モンスターが1体もいない場合に適用する。効果：自分は次の自分のドローフェイズをスキップする。このカードは場に残る。",
 }
 
 
@@ -158,9 +154,14 @@ def gset(g, p, n):
         g.gcnt[b.uid] = n
 
 
-def gremove(g, p, n, why):
+def gremove(g, p, n, why, by_gear=False):
+    """by_gear：「歯車」モンスターの効果で取り除いた（溶鉱炉が数える）"""
     k = gcount(g, p)
     gset(g, p, max(0, k - n))
+    if by_gear:
+        if not hasattr(g, 'gspent'):
+            g.gspent = {}
+        g.gspent[(p.idx, g.turn)] = g.gspent.get((p.idx, g.turn), 0) + min(n, k)
     _E(g, p.idx, f"変速機のギアカウンターを{n}つ取り除いた（{why}、残り{max(0, k - n)}）", 'gear')
 
 
@@ -231,6 +232,104 @@ def drive_acts(e):
     return e.d.eff.get('on_sum', []) + e.d.eff.get('on_ns', [])
 
 
+# ---------------------------------------------------------------- 溶鉱炉・好景気（第3版）
+FUR1, FUR3, FUR_HAND = 1, 3, 3
+
+
+def spent(g, p):
+    """このターンに自分の「歯車」モンスターの効果で取り除かれたギアカウンターの数"""
+    return getattr(g, 'gspent', {}).get((p.idx, g.turn), 0)
+
+
+def machines(q):
+    return sum(1 for m in q.monsters() if m.d.eff.get('race') == '機械')
+
+
+def place_cont(g, p, c):
+    """溶鉱炉・好景気を永続魔法として置く（置いたターンから使える）"""
+    p.hand.remove(c)
+    c.set_turn = g.turn - 1
+    p.st.append(c)
+    g.use(p.idx, 'furnace_set' if c.d.eff.get('furnace') else 'boom_set')
+
+
+def furnace1(g, p, f, to_bottom):
+    p.opt.add(('fur', 1))
+    o = g.P[1 - p.idx]
+    g.use(p.idx, 'furnace1')
+    if to_bottom:
+        o.deck.insert(0, o.deck.pop())
+        g.use(p.idx, 'furnace1_bottom')
+    _E(g, p.idx, f"{f.d.name} の①：相手のデッキの一番上を見て、{'一番下' if to_bottom else '一番上'}に戻した", 'spell')
+
+
+def furnace3(g, p, f):
+    g.use(p.idx, 'furnace3')
+    _E(g, p.idx, f"{f.d.name} の③：このカードを墓地へ送り、2枚ドロー", 'spell')
+    g.leave_st(f)
+    p.gy.append(f)
+    g.draw(p, 2, mandatory=False)
+
+
+def boom1(g, p, b):
+    p.opt.add(('boom',))
+    n = machines(p)
+    g.use(p.idx, 'boom1')
+    _E(g, p.idx, f"{b.d.name} の①：自分の機械族は{n}体", 'spell')
+    gadd(g, p, 1)
+    if n >= 3:
+        g.use(p.idx, 'boom_draw')
+        g.draw(p, 1, mandatory=False)
+
+
+def boom_end(g, p):
+    """好景気②：エンドフェイズに機械族がいなければ、次のドローフェイズをスキップ"""
+    if any(x.d.eff.get('boom') for x in p.st) and machines(p) == 0:
+        p.skipdraw = True
+        _E(g, p.idx, "歯車の好景気の②：機械族がいないので、次のドローフェイズをスキップする", 'bad')
+
+
+def boom_cpu(g, p, phase):
+    if p.lock_until >= g.turn:
+        return None
+    b = next((x for x in p.st if x.d.eff.get('boom')), None)
+    if b is None:
+        h = next((x for x in p.hand if x.d.eff.get('boom')), None)
+        if h is not None and len(p.st) < 5:
+            place_cont(g, p, h)
+            return True
+        return None
+    if ('boom',) in p.opt:
+        return None
+    n = machines(p)
+    if n >= 3 or (phase == 2 and n >= 1):
+        boom1(g, p, b)
+        return True
+    return None
+
+
+# 好景気が場にある時、CPUは機械族を最低1体、比較に出さずに残す（G2_BKEEP=1。あなたの宣言は縛らない）
+NOKEEP = {'idx': None}
+_enum_prev = engine.Game.enum_options
+
+
+def _enum(self, p, ban_aces=False, prm=None, restrict=(), forbid=()):
+    ms, decls, S, Vv = _enum_prev(self, p, ban_aces, prm, restrict, forbid)
+    if p.idx == NOKEEP['idx'] or not any(x.d.eff.get('boom') for x in p.st):
+        return ms, decls, S, Vv
+    mi = [j for j, m in enumerate(ms) if m.d.eff.get('race') == '機械']
+    if not mi:
+        return ms, decls, S, Vv
+    keep = [k for k, d in enumerate(decls) if any(d[j] is None for j in mi)]
+    if not keep or len(keep) == len(decls):
+        return ms, decls, S, Vv
+    self.use(p.idx, 'boom_keep_turns')
+    return ms, [decls[k] for k in keep], S[keep], Vv[keep]
+
+
+engine.Game.enum_options = _enum
+
+
 # ---------------------------------------------------------------- CPU のメインフェイズ（gear2.py と同じ）
 def _pick_from(p, tier):
     h = [x for x in p.hand if x.d.eff.get('gear') == tier]
@@ -268,6 +367,8 @@ def g2_main(g, p, phase):
         return _main_prev(g, p, phase)
     turn = g.turn
     can_spell = p.lock_until < turn
+    if boom_cpu(g, p, phase):
+        return True
     if can_spell and gearbox(g, p) is None and len(p.st) < 5:
         b = next((x for x in p.hand if x.d.eff.get('gearbox')), None)
         if b:
@@ -279,7 +380,7 @@ def g2_main(g, p, phase):
         x, src = _pick_from(p, 'high')
         if mats and x:
             p.opt.add(('shift', 'high'))
-            gremove(g, p, COST, '高速へバトンタッチ')
+            gremove(g, p, COST, '高速へバトンタッチ', True)
             mt = min(mats, key=lambda m: _mval2(m, p.prm))
             _E(g, p.idx, f"{mt.d.name} を墓地へ送った", 'bad')
             g.to_gy(mt)
@@ -293,13 +394,31 @@ def g2_main(g, p, phase):
         x, src = _pick_from(p, 'mid')
         if lows and x:
             p.opt.add(('shift', 'mid'))
-            gremove(g, p, MID, '中速へバトンタッチ')
+            gremove(g, p, MID, '中速へバトンタッチ', True)
             g.release(min(lows, key=lambda m: _mval2(m, p.prm)))
             g.summon(p, x, 'special', 'ATK', src)
             if src is p.deck:
                 g.shuffle(p)
             g.use(p.idx, 'shift_mid')
             _drive_equip(g, p, x)
+            return True
+    # 溶鉱炉を永続魔法として置く（1枚だけ。置いたターンから使える）
+    if can_spell and len(p.st) < 5 and not any(x.d.eff.get('furnace') for x in p.st):
+        f = next((x for x in p.hand if x.d.eff.get('furnace')), None)
+        if f:
+            place_cont(g, p, f)
+            return True
+    fur = next((x for x in p.st if x.d.eff.get('furnace') and x.set_turn < turn), None)
+    if fur is not None:
+        if len(p.hand) <= FUR_HAND and ('fur', 3) not in p.opt and spent(g, p) >= FUR3:
+            p.opt.add(('fur', 3))
+            furnace3(g, p, fur)
+            return True
+        o = g.P[1 - p.idx]
+        if spent(g, p) >= FUR1 and ('fur', 1) not in p.opt and o.deck:
+            top = o.deck[-1]
+            avg = sum(engine.hand_value(g, o, x) for x in o.deck) / len(o.deck)
+            furnace1(g, p, fur, engine.hand_value(g, o, top) > avg)
             return True
     if ('drv3',) not in p.opt:
         for d in [m for m in p.mz if m.face_up and m.d.eff.get('gear') == 'mid']:
