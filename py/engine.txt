@@ -135,6 +135,9 @@ class Game:
             self.log.append(f"T{self.turn} " + ' '.join(str(x) for x in a))
 
     def draw(self, p, n, mandatory=True):
+        # v1.2：必須ドローの枚数がデッキに足りないと分かった時点で、引く前に負け
+        if mandatory and n > len(p.deck):
+            raise GameOver(1 - p.idx, 'deckout')
         for _ in range(n):
             if not p.deck:
                 if mandatory:
@@ -309,10 +312,30 @@ class Game:
 
     def check_win(self):
         t, o = self.P[self.tp], self.P[1 - self.tp]
+        sd = getattr(self, 'sudden', None)
+        if sd is not None:
+            # v1.2 サドンデス：次にタイタンが1マスでも進んだ側の勝ち。同時に進んだら続行
+            ta, oa = t.pos > sd[t.idx], o.pos > sd[o.idx]
+            if ta and oa:
+                self.sudden = [q.pos for q in self.P]
+                self.on_sudden(again=True)
+            elif ta:
+                raise GameOver(t.idx, 'sudden')
+            elif oa:
+                raise GameOver(o.idx, 'sudden')
+            return
+        if t.pos >= WIN_POS and o.pos >= WIN_POS:
+            # v1.2：両者が同時に3マスに届いたら、試合を続けてサドンデスに入る
+            self.sudden = [q.pos for q in self.P]
+            self.on_sudden(again=False)
+            return
         if t.pos >= WIN_POS:
             raise GameOver(t.idx, 'titan')
         if o.pos >= WIN_POS:
             raise GameOver(o.idx, 'titan')
+
+    def on_sudden(self, again=False):
+        self.L('sudden', again)
 
     # ------------------------------------------------------------------ 進撃フェイズ
     def item_value(self, m, item):

@@ -311,13 +311,21 @@ class PlayGame(ThemeGame):
     def after_adv(self, pos):
         for q in self.P:
             if q.pos != pos[q.idx]:
-                self.E(q.idx, f"{q.pos - pos[q.idx]}点取った（{q.pos}/3）", 'titan')
+                if getattr(self, 'sudden', None) is not None and min(pos) >= engine.WIN_POS:
+                    self.E(q.idx, f"{q.pos - pos[q.idx]}点取った（サドンデス）", 'titan')
+                else:
+                    self.E(q.idx, f"{q.pos - pos[q.idx]}点取った（{min(q.pos, 3)}/3）", 'titan')
 
     def check_win(self):
         try:
             ThemeGame.check_win(self)
         except GameOver:
             raise
+
+    def on_sudden(self, again=False):
+        ThemeGame.on_sudden(self, again)
+        self.E(-1, 'また両者が同時に進んだので、サドンデスを続けます' if again else
+               '両者が同時に3点に届きました。サドンデス：次に1点でも取った方の勝ち', 'titan')
 
     # 二項目比較の記録（エンジンの L('compare', ...) を受ける）
     def cmp_signs(self, tpi):
@@ -1137,11 +1145,11 @@ def st_view(g, s, mine, q):
 
 
 def state(g, viewer=HUMAN):
-    out = dict(turn=g.turn, tp=g.tp, phase=g.phase, P=[])
+    out = dict(turn=g.turn, tp=g.tp, phase=g.phase, P=[], sd=getattr(g, 'sudden', None) is not None)
     for q in g.P:
         mine = q.idx == viewer
         out['P'].append(dict(
-            pos=q.pos, deck=len(q.deck), extra=[cview(g, c) for c in q.extra] if mine else len(q.extra),
+            pos=min(q.pos, engine.WIN_POS), deck=len(q.deck), extra=[cview(g, c) for c in q.extra] if mine else len(q.extra),
             hand=[cview(g, c) for c in q.hand] if mine else len(q.hand),
             mz=[mview(g, m, viewer) for m in q.mz], ez=mview(g, q.ez, viewer) if q.ez else None,
             st=[st_view(g, s, mine, q) for s in q.st],
@@ -1194,7 +1202,7 @@ def run(seed, choices, mydeck='seiza', opp='first', first=None):
     except GameOver as go:
         result = dict(winner=go.winner, cause=go.cause)
     if result:
-        why = {'titan': '先に3点取った', 'deckout': '山札が切れた', 'cap': '80ターンで引き分け'}[result['cause']]
+        why = {'titan': '先に3点取った', 'sudden': 'サドンデスで先に1点取った', 'deckout': '山札が切れた', 'cap': '80ターンで引き分け'}[result['cause']]
         g.E(-1, ('あなたの勝ち' if result['winner'] == HUMAN else 'CPUの勝ち' if result['winner'] is not None else '引き分け')
             + f"（{why}）", 'end')
     return json.dumps(dict(state=state(g), q=q, result=result, ev=g.ev, used=CTL.i,

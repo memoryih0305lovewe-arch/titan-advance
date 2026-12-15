@@ -255,6 +255,7 @@ body.ingame #hdr{display:none}
 @keyframes pin{from{transform:scale(.92);opacity:.3}to{transform:none;opacity:1}}
 .cmpt .rr td{font-weight:800}.cmpt .rr .me{color:#9cc3ff}.cmpt .rr .op{color:#ff8f8f}
 @media (orientation:portrait){#play{left:0;right:0}}
+.tlab .sd{color:var(--gold);font-weight:800}
 .sndrow{display:flex;gap:8px;margin-top:8px}
 .sndt{flex:1;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--sub);font-weight:700;font-size:14px}
 .sndt.on{border-color:#5fb6ff;color:#fff;background:#1d4f8f}
@@ -702,7 +703,7 @@ function render(){
   for(let n=3;n>=1;n--)tk+=tok(n,'op');
   tk+=`<div class="tk zero${op.pos===0||me.pos===0?' on':''}">0${op.pos===0?'<b class="pc op">▼</b>':''}${me.pos===0?'<b class="pc me">▲</b>':''}</div>`;
   for(let n=1;n<=3;n++)tk+=tok(n,'me');
-  h+=`<div class="band">${slotH(op.ez,'ex op',{l:'CPU EX',...flags(op.ez,can,tg),op:1})}<div class="track"><div class="tlab"><span class="op">◀ CPUの点 ${op.pos}/3</span><span class="me">あなたの点 ${me.pos}/3 ▶</span></div><div class="line">${tk}</div></div>${slotH(me.ez,'ex',{l:'EX',...flags(me.ez,can,tg)})}</div>`;
+  h+=`<div class="band">${slotH(op.ez,'ex op',{l:'CPU EX',...flags(op.ez,can,tg),op:1})}<div class="track"><div class="tlab"><span class="op">◀ CPUの点 ${op.pos}/3</span>${S.sd?'<span class="sd">サドンデス：次に1点取った方の勝ち</span>':''}<span class="me">あなたの点 ${me.pos}/3 ▶</span></div><div class="line">${tk}</div></div>${slotH(me.ez,'ex',{l:'EX',...flags(me.ez,can,tg)})}</div>`;
   // 5: 自分のモンスター
   h+=slotH(me.fz,'ex',{l:'フィールド',...flags(me.fz,can,tg)});
   h+=mzOf(me).map(c=>slotH(c,'me',flags(c,can,tg))).join('');
@@ -881,7 +882,7 @@ function showEnd(){
   const r=cur.result,w=r.winner;
   const word=w===0?'勝利':w===1?'敗北':'引き分け';
   SND.play(w===0?'win':w===1?'lose':'turn');
-  const why=r.cause==='titan'?`${w===0?'あなた':'CPU'}が先に3点取りました`:r.cause==='deckout'?`${w===0?'CPU':'あなた'}の山札が切れました`:'80ターンで引き分けになりました';
+  const why=r.cause==='titan'?`${w===0?'あなた':'CPU'}が先に3点取りました`:r.cause==='sudden'?`サドンデスで${w===0?'あなた':'CPU'}が先に1点取りました`:r.cause==='deckout'?`${w===0?'CPU':'あなた'}の山札が切れました`:'80ターンで引き分けになりました';
   showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>`,'end',true);
 }
 function showLog(){
