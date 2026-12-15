@@ -645,7 +645,7 @@ function showCmp(at){
   for(let k=0;k<2;k++){const a=c.sums[0][k],b=c.sums[1][k];if(a>b)wins[0]++;else if(b>a)wins[1]++}
   const tm=moves.filter(m=>m.cls==='titan'),gd=moves.filter(m=>m.cls==='good');
   const res=(tm.length?tm.map(m=>`<div class="res ${m.who===0?'me':'op'}">${m.who===0?'あなた':'CPU'}が${esc(m.text)}</div>`).join(''):'<div class="res">どちらにも点は入りませんでした</div>')+(gd.length?`<div class="st">凱旋：${gd.map(m=>esc((m.who===0?'あなたの':'CPUの')+m.text.replace(' が勝って凱旋（場から離れた）',''))).join('、')}</div>`:'');
-  showModal(`<h3>二項目比較の結果</h3><div class="st">勝った項目　あなた ${wins[0]}・CPU ${wins[1]}</div>${cmpTable(c)}${res}<button class="yb" style="width:100%;max-width:none;margin-top:10px" id="cmpgo">${cur.q||playQ.length?'続ける':'結果へ'}</button>`,'dark big',true);
+  showModal(`<h3>比較の結果</h3><div class="st">勝った項目　あなた ${wins[0]}・CPU ${wins[1]}</div>${cmpTable(c)}${res}<button class="yb" style="width:100%;max-width:none;margin-top:10px" id="cmpgo">${cur.q||playQ.length?'続ける':'結果へ'}</button>`,'dark big',true);
   cmpOpen=true;
 }
 function choose(k){G.choices.push(k);save();go()}
@@ -946,7 +946,7 @@ function reportText(){
     L.push(`  墓地：${p.gy.length}枚　凱旋：${p.tri.length}枚　除外：${p.ban.length}枚`);
     return L.join('\n');
   };
-  const ev=cur.ev.slice(-80).map(e=>e.cls==='cmp'?'【二項目比較】':(e.who===0?'あなた：':e.who===1?'CPU：':'')+e.text);
+  const ev=cur.ev.slice(-80).map(e=>e.cls==='cmp'?'【比較】':(e.who===0?'あなた：':e.who===1?'CPU：':'')+e.text);
   const r=cur.result;
   return [
     '【TITAN テストプレイ記録】',
@@ -969,7 +969,7 @@ async function devCopy(){
 function showLog(){
   const ev=cur.ev.slice(-200).reverse();
   const h=ev.map(e=>{
-    if(e.cls==='cmp')return `<div class="ev"><b>二項目比較の結果</b>${cmpTable(e.cmp)}</div>`;
+    if(e.cls==='cmp')return `<div class="ev"><b>比較の結果</b>${cmpTable(e.cmp)}</div>`;
     const who=e.who===0?'p0':e.who===1?'p1':'';
     return `<div class="ev ${who} ${e.cls}">${esc((e.who===0?'あなた：':e.who===1?'CPU：':'')+e.text)}</div>`;
   }).join('');

@@ -293,8 +293,32 @@ class ThemeGame(Game):
         elif k == 'extra_ns':
             p.ns_used = False
             p.opt.add(('xns', 'used'))
+        elif k == 'cmp_ex':         # ('cmp_ex', theme) 比較の敗北で破壊：このカード＋デッキ・墓地の1〜2体を除外して、レベル合計のEX
+            opts = cmp_ex_options(self, p, a[1], src)
+            if not opts:
+                return
+            best = None
+            for ex, combo in opts:
+                val = _mval(ex, p.prm) + act_bonus(self, p, ex.d.eff.get('on_ss', []), ex)
+                cost = sum(_mval(m, p.prm) * (0.6 if pl is p.gy else 1.0) for m, pl in combo)
+                if best is None or (val, -cost) > (best[0], -best[1]):
+                    best = (val, cost, ex, combo)
+            self.do_cmp_ex(p, src, best[2], best[3])
         else:
             raise ValueError(k)
+
+    def do_cmp_ex(self, p, src, ex, combo):
+        shuffled = False
+        for x, pl in [(src, p.gy)] + list(combo):
+            if x in pl:
+                pl.remove(x)
+                p.ban.append(x)
+                shuffled |= pl is p.deck
+        if shuffled:
+            self.shuffle(p)
+        p.extra.remove(ex)
+        self.summon(p, ex, 'special', 'ATK', None, ez=True)
+        self.use(p.idx, 'cx_' + ex.d.cid)
 
     def mill(self, p, n, src=None):
         got = [p.deck.pop() for _ in range(min(n, len(p.deck)))]
@@ -455,6 +479,31 @@ def act_bonus(g, p, acts, src):
                       'mill_boost': 0.6, 'gy_to_hand': 0.8, 'reveal_monster': 0.4, 'look_pick': 0.8,
                       'deck_to_gy': 0.7}.get(k, 0.3)
     return b
+
+
+def cmp_ex_options(g, p, th, src):
+    """比較の敗北で破壊された src と、デッキ・墓地の同じテーマ1〜2体（導き星ちょうど1体）で出せるEXの組み合わせ。
+    返り値：[(EXのカード, [(素材, 置き場), ...]), ...]（同じ名前のEXは1つにまとめる）"""
+    if p.ez is not None or src is None or src not in p.gy:
+        return []
+    mats = [(x, pl) for pl in (p.gy, p.deck) for x in pl
+            if x is not src and x.d.kind == 'monster' and x.d.eff.get('theme') == th and not x.d.extra
+            and not x.d.eff.get('token')]
+    out = []
+    seen = set()
+    for ex in p.extra:
+        if ex.d.eff.get('theme') != th or not ex.d.eff.get('ex_levelsum') or ex.d.cid in seen:
+            continue
+        for r in (1, 2):
+            for combo in itertools.combinations(mats, r):
+                cs = [src] + [m for m, _ in combo]
+                if sum(1 for m in cs if m.d.eff.get('tuner')) != 1:
+                    continue
+                if not lv_fits(cs, ex.d.lv):
+                    continue
+                out.append((ex, list(combo)))
+                seen.add(ex.d.cid)
+    return out
 
 
 def lv_fits(combo, target):

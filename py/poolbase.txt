@@ -25,7 +25,7 @@ ANYW = "①：両者の参加宣言の後で発動できる。"
 NS = "①：このカードが召喚に成功した場合に発動できる。"
 SUM = "①：このカードが召喚・特殊召喚に成功した場合に発動できる。"
 SS = "①：このカードが特殊召喚に成功した場合に発動できる。"
-CD = "①：このカードが二項目比較の敗北で破壊された場合に発動できる。"
+CD = "①：このカードが比較の敗北で破壊された場合に発動できる。"
 
 MON_DISP = {'normal': '通常モンスター', 'effect': '効果モンスター', 'fusion': '融合モンスター',
             'ritual': '儀式モンスター', 'linked': '連結モンスター'}
@@ -107,15 +107,15 @@ def tm_text(n_kind, lv, atk, df, pos, both=False, extra=''):
 
 def boost_all(N, amt, lv, own=True):
     head = QUICK if own else ANYW
-    return head + f"参加宣言している自分の「{N}」モンスター全ての、担当する項目の数値をターン終了時まで{amt}（レベルなら{lv}）上げる。"
+    return head + f"参加宣言している自分の「{N}」モンスター全ての担当値は、ターン終了時まで{amt}アップする。"
 
 
 def boost_one(N, amt, lv, head=QUICK):
-    return head + f"参加宣言している自分の「{N}」モンスター1体の、担当する項目の数値をターン終了時まで{amt}（レベルなら{lv}）上げる。"
+    return head + f"参加宣言している自分の「{N}」モンスター1体を選んで、その担当値をターン終了時まで{amt}アップする。"
 
 
 def weaken(amt, lv, head=TRAPO):
-    return head + f"参加宣言している相手モンスター1体の、担当する項目の数値をターン終了時まで{amt}（レベルなら{lv}）下げる。"
+    return head + f"参加宣言している相手モンスター1体を選んで、その担当値をターン終了時まで{amt}ダウンする。"
 
 
 def deck(counts, extra=()):
