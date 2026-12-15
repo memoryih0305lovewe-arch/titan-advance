@@ -11,6 +11,7 @@ import ext2  # カードプールの効果（英雄譚など）。ext の関数�
 import themes
 import poolbase
 import pool4  # noqa  英雄譚
+import gear  # 歯車 第2版（engine・ext の関数を差し替えるので、下の from import より先に読む）
 from engine import Card, GameOver, IX, ITEMS, pref_pos, battle_atk, magatama, mval
 from ext2 import PoolGame as ThemeGame
 from ext import cond_ok, trib_need, lv_fits, match, tval, act_useful
@@ -480,6 +481,8 @@ def human_main_actions(g, p, phase, first_turn):
                 continue
             done.add(c.d.cid)
             acts.append((f"特殊召喚：墓地の {nm(c)}", ('ssg', c)))
+    # 歯車（第2版）
+    acts += gear_actions(g, p, can_spell)
     # 通常召喚・アドバンス召喚
     if not p.ns_used:
         done = set()
@@ -531,6 +534,156 @@ def human_main_actions(g, p, phase, first_turn):
         else:
             acts.append((f"表示形式を変える：{nm(m)}（{'攻撃→守備' if m.pos == 'ATK' else '守備→攻撃'}）", ('pos', m)))
     return acts
+
+
+def gear_actions(g, p, can_spell):
+    acts = []
+    o = g.P[1 - p.idx]
+    box = gear.gearbox(g, p)
+    if can_spell and box is None and len(p.st) < 5:
+        b = next((x for x in p.hand if x.d.eff.get('gearbox')), None)
+        if b:
+            acts.append((f"永続魔法：{nm(b)} を発動", ('gbox_place', b)))
+    if box is None:
+        return acts
+    n = gear.gcount(g, p)
+    for tier, need, key, lab in (('mid', gear.MID, 'g_mid', '中速へバトンタッチ'), ('high', gear.HIGH, 'g_high', '高速へバトンタッチ')):
+        if n < need or ('shift', tier) in p.opt:
+            continue
+        mats = gear_mats(p, tier)
+        if not mats:
+            continue
+        x = next((c for c in p.hand if c.d.eff.get('gear') == tier), None)
+        cost = f"ギアカウンター{gear.MID}つ・自分のモンスター1体をリリース" if tier == 'mid' else \
+            f"ギアカウンター{gear.COST}つ・自分の「歯車」モンスター1体を墓地へ"
+        if x is not None:
+            acts.append((f"{lab}：手札の {nm(x)} を特殊召喚（{cost}）", (key, x, 'hand')))
+        y = next((c for c in p.deck if c.d.eff.get('gear') == tier), None)
+        if y is not None:
+            acts.append((f"{lab}：デッキの {nm(y)} を特殊召喚（{cost}）", (key, box, 'deck')))
+    if ('drv3',) not in p.opt:
+        for d in [m for m in p.mz if m.face_up and m.d.eff.get('gear') == 'mid']:
+            for e in d.equips:
+                ac = gear.drive_acts(e)
+                if ac and possible(g, p, ac[0], e):
+                    acts.append((f"効果：{nm(d)} の③（装備した {nm(e)} の効果を使う）", ('g_drv3', d, e)))
+    if n >= gear.REV_COST and ('rev', 'box') not in p.opt and any(not g.protected(m) for m in o.monsters()):
+        acts.append((f"効果：{nm(box)} の②・逆回転（ギアカウンター{gear.REV_COST}つで相手モンスター1体を手札へ）", ('g_rev', box)))
+    return acts
+
+
+def gear_mats(p, tier):
+    if tier == 'mid':
+        return list(p.mz)
+    return [m for m in p.mz if m.face_up and m.d.eff.get('theme') == gear.T]
+
+
+def pick_card(p, cands, prompt, sn, viewer_side=True):
+    """場のカードから1枚（同じ名前でも別々に選べる）。裏側の相手カードは名前を出さない"""
+    if len(cands) == 1:
+        return cands[0]
+    opts = []
+    for i, m in enumerate(cands):
+        if m.owner != p.idx and not m.face_up:
+            opts.append((str(i), '裏側のモンスター'))
+        else:
+            opts.append((str(i), nm(m), m.uid, m.d.cid))
+    return cands[int(ask('pick', prompt, opts, src=sn))]
+
+
+def gear_do(g, p, act):
+    k = act[0]
+    if k == 'gbox_place':
+        gear.place_gearbox(g, p, act[1])
+        g.E(p.idx, f"永続魔法 {nm(act[1])} を発動", 'spell', act[1])
+    elif k in ('g_mid', 'g_high'):
+        tier = 'mid' if k == 'g_mid' else 'high'
+        _, x, where = act
+        src = p.hand if where == 'hand' else p.deck
+        if where == 'deck':
+            x = next(c for c in p.deck if c.d.eff.get('gear') == tier)
+        sn = nm(x)
+        mats = gear_mats(p, tier)
+        mt = pick_card(p, mats, f"{sn}：{'リリースするモンスター' if tier == 'mid' else '墓地へ送る「歯車」モンスター'}を選んでください", sn)
+        p.opt.add(('shift', tier))
+        if tier == 'mid':
+            gear.gremove(g, p, gear.MID, '中速へバトンタッチ')
+            g.release(mt)
+        else:
+            gear.gremove(g, p, gear.COST, '高速へバトンタッチ')
+            g.E(p.idx, f"{nm(mt)} を墓地へ送った", 'bad', mt)
+            g.to_gy(mt)
+        g.summon(p, x, 'special', 'ATK', src)
+        if src is p.deck:
+            g.shuffle(p)
+        g.use(p.idx, 'shift_' + tier)
+        if tier == 'mid' and x in p.mz and len(p.st) < 5:
+            cands = gear.equip_cands(p, x)
+            if cands:
+                ch = ask('confirm', f"{sn}の②（墓地・デッキの「歯車」モンスター1体を装備）を発動しますか？",
+                         [('y', '効果発動'), ('n', 'キャンセル')], u=x.uid, c=x.d.cid, src=sn)
+                if ch == 'y':
+                    cands.sort(key=lambda c: (c not in p.gy, -tval(g, p, c)))
+                    (e,) = g.pick_one(p, [(c,) for c in cands], f"{sn}：装備する「歯車」モンスターを選んでください（墓地にあれば墓地から）", sn)
+                    gear.do_equip(g, p, x, e)
+    elif k == 'g_drv3':
+        _, d, e = act
+        p.opt.add(('drv3',))
+        g.use(p.idx, 'drive3')
+        g.E(p.idx, f"{nm(d)} の③：装備した {nm(e)} の効果を使う", 'spell', d)
+        g.do_actions(p, gear.drive_acts(e), e)
+    elif k == 'g_rev':
+        o = g.P[1 - p.idx]
+        tg = [m for m in o.monsters() if not g.protected(m)]
+        x = pick_card(p, tg, "逆回転：手札に戻す相手モンスターを選んでください", nm(act[1]))
+        p.opt.add(('rev', 'box'))
+        gear.gremove(g, p, gear.REV_COST, '逆回転')
+        gear.reverse(g, p, x)
+
+
+def gear_museum(g, q, m):
+    """ヴィンテージ④（骨董品）。あなたのカードなら3枚を選び、CPUのカードなら裏側の3枚から1枚を選ぶ"""
+    o = g.P[1 - q.idx]
+    sn = nm(m)
+    if q.idx == HUMAN:
+        key = ('mu2', m.d.cid)
+        if key in q.opt or len(q.deck) < 3:
+            return
+        ch = ask('confirm', f"{sn}の④（骨董品）を発動しますか？", [('y', '効果発動'), ('n', 'キャンセル')],
+                 u=m.uid, c=m.d.cid, src=sn)
+        if ch != 'y':
+            g.E(q.idx, f"{sn} の④は発動しなかった")
+            return
+        q.opt.add(key)
+        g.use(q.idx, 'museum2')
+        pool = list(q.deck)
+        pick = []
+        for i in range(3):
+            pool.sort(key=lambda c: (c.d.cid != m.d.cid, -tval(g, q, c)))
+            (x,) = g.pick_one(q, [(c,) for c in pool], f"{sn}：デッキから裏側で見せるカードを選んでください（{i + 1}枚目／3枚）", sn)
+            pool.remove(x)
+            pick.append(x)
+        x = g.rng.choice(pick)
+        g.E(o.idx, f"骨董品：CPUが3枚から1枚を選んだ → {nm(x)} を手札に加えた", 'gear', x)
+        gear.museum_finish(g, q, m, x)
+    else:
+        pick = gear.museum_cpu(g, q, m)
+        if not pick:
+            return
+        g.E(q.idx, f"{sn} の④（骨董品）：CPUがデッキから3枚を裏側で見せた", 'gear', m)
+        ch = ask('pick', f"{sn}の骨董品：CPUが裏側で見せた3枚から1枚を選んでください。選んだカードはCPUの手札に入り、「高速歯車ヴィンテージ」ならあなたは手札を1枚捨てます",
+                 [(str(i), f"{i + 1}枚目（裏側）") for i in range(3)], src=sn)
+        x = pick[int(ch)]
+        g.E(HUMAN, f"骨董品：あなたが選んだのは {nm(x)}（CPUの手札へ）", 'gear', x)
+
+        def disc(pp):
+            c2 = ask('pick', f"骨董品が当たりました。捨てる手札を1枚選んでください",
+                     [(str(i), nm(y), y.uid, y.d.cid) for i, y in enumerate(pp.hand)], src=sn)
+            return pp.hand[int(c2)]
+        gear.museum_finish(g, q, m, x, disc)
+
+
+gear.HOOK['museum'] = gear_museum
 
 
 def possible(g, p, a, src):
@@ -621,6 +774,8 @@ def human_do(g, p, act):
         m.face_up, m.pos, m.pchg_turn = True, 'ATK', turn
         g.E(p.idx, f"{nm(m)} を反転召喚", '', m)
         g.on_summon_triggers(p, m, 'flip', False)
+    elif k in ('gbox_place', 'g_mid', 'g_high', 'g_drv3', 'g_rev'):
+        gear_do(g, p, act)
     elif k == 'pos':
         m = act[1]
         m.pos = 'DEF' if m.pos == 'ATK' else 'ATK'
@@ -654,7 +809,9 @@ def cpu_main(g, p, phase, first_turn):
     _orig_ai_main(g, p, phase, first_turn)
     for c in p.st:
         if c not in st0:
-            if c.d.kind == 'spell' and c.d.sub in ('continuous', 'equip'):
+            if c.equipped_to is not None and c.d.kind == 'monster':
+                pass    # 歯車ドライブの装備（gear が記録する）
+            elif c.d.kind == 'spell' and c.d.sub in ('continuous', 'equip'):
                 g.E(p.idx, f"{nm(c)} を発動" + (f"（{nm(c.equipped_to)} に装備）" if c.equipped_to else ''), 'spell', c)
             else:
                 g.E(p.idx, "魔法・罠を1枚伏せた")
@@ -861,12 +1018,24 @@ engine.choose_first = choose_first_hook
 engine.choose_response = choose_response_hook
 
 
+def battle_gear(g, p):
+    gear.CUR['p'] = p.idx     # 中速歯車ドライブ④（攻撃するときだけ+1000）
+    try:
+        return battle_hook(g, p)
+    finally:
+        gear.CUR['p'] = None
+
+
+engine.ai_battle = battle_gear
+
+
 # ====================================================================== デッキ
 def load_decks():
     import seiza_sd
     return {
         'seiza': ('星座（ストラクチャー）', seiza_sd.DECK),
         'eiyuu': ('英雄譚', poolbase.THEMES['eiyuu']),
+        'haguruma2': ('歯車（第2版・テスト）', gear.DECK),
     }
 
 
@@ -874,7 +1043,12 @@ MY_DECKS = None
 OPP_DECKS = {
     'first': ('ファースト', 'first_set2', {'ff_wide': True}),
     'ninigi': ('ニニギ（v0.7）', 'v07', {}),
+    'haguruma2': ('歯車（第2版・テスト）', gear.DECK, {}),
 }
+
+
+def opp_deck(okey):
+    return okey if isinstance(okey, tuple) else DECKS[okey]
 
 
 # ====================================================================== 画面用の状態
@@ -884,6 +1058,8 @@ def card_text(d):
         return themes.TEXT[d.cid]
     if poolbase.CARDS.get(d.cid) is d and poolbase.TEXT.get(d.cid):
         return poolbase.TEXT[d.cid]
+    if gear.C.get(d.cid) is d:
+        return gear.TEXT[d.cid]
     return OTHER_TEXT.get(d.cid, '（このカードの効果文はまだ用意していません。シミュの処理だけがあります）')
 
 
@@ -949,6 +1125,17 @@ def mview(g, m, viewer):
     return r
 
 
+def st_view(g, s, mine, q):
+    open_ = s.d.sub in ('continuous', 'equip') or s.equipped_to is not None
+    r = dict(cview(g, s, hide=(not mine and s is not q.fz and not open_)), set=not open_)
+    gc = gear.card_count(g, s)
+    if gc is not None:
+        r['gc'] = gc
+    if s.equipped_to is not None:
+        r['eq'] = 1
+    return r
+
+
 def state(g, viewer=HUMAN):
     out = dict(turn=g.turn, tp=g.tp, phase=g.phase, P=[])
     for q in g.P:
@@ -957,8 +1144,7 @@ def state(g, viewer=HUMAN):
             pos=q.pos, deck=len(q.deck), extra=[cview(g, c) for c in q.extra] if mine else len(q.extra),
             hand=[cview(g, c) for c in q.hand] if mine else len(q.hand),
             mz=[mview(g, m, viewer) for m in q.mz], ez=mview(g, q.ez, viewer) if q.ez else None,
-            st=[dict(cview(g, s, hide=(not mine and s is not q.fz and not (s.d.sub in ('continuous', 'equip')))),
-                     set=(s.d.sub not in ('continuous', 'equip'))) for s in q.st],
+            st=[st_view(g, s, mine, q) for s in q.st],
             fz=cview(g, q.fz) if q.fz else None,
             gy=[cview(g, c) for c in q.gy], ban=[cview(g, c) for c in q.ban],
             tri=[cview(g, c) for c in q.triumph],
@@ -986,7 +1172,7 @@ def run(seed, choices, mydeck='seiza', opp='first', first=None):
     Card._n = 0
     mine = MY_DECKS[mydeck][1]
     on, okey, oopts = OPP_DECKS[opp]
-    od = DECKS[okey]
+    od = opp_deck(okey)
     if first is None:
         first = seed % 2
     g = PlayGame(mine, od, 'smart', 'smart', seed=seed, opts=dict(oopts), first=first)
@@ -1019,5 +1205,5 @@ def texts_json():
     global MY_DECKS
     if MY_DECKS is None:
         MY_DECKS = load_decks()
-    decks = [v[1] for v in MY_DECKS.values()] + [DECKS[v[1]] for v in OPP_DECKS.values()]
+    decks = [v[1] for v in MY_DECKS.values()] + [opp_deck(v[1]) for v in OPP_DECKS.values()]
     return json.dumps(all_texts(decks), ensure_ascii=False)

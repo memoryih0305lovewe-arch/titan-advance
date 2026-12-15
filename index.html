@@ -82,7 +82,7 @@ body.ingame #hdr{display:none}
 #game button{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent}
 .colL,.colR{display:flex;flex-direction:column;align-items:center;padding:4px;gap:4px;min-height:0;min-width:0}
 .colL{justify-content:space-between}
-.colR{justify-content:flex-start;padding-top:clamp(8px,calc(var(--vh) - 258px),60px)}
+.colR{justify-content:flex-start;padding-top:clamp(8px,calc(var(--vh) - 305px),60px)}
 .colL .rb.sm{width:auto;height:26px;border-radius:13px;padding:0 12px;font-size:11px;align-self:flex-start}
 .rb{width:52px;height:52px;border-radius:50%;border:2px solid #5fb6ff;background:radial-gradient(circle at 35% 30%,#2f6db3,#123a6b);color:#fff;font-size:11px;font-weight:700;line-height:1.1;display:grid;place-items:center;box-shadow:0 2px 8px rgba(0,0,0,.5)}
 .rb b{font-size:17px;display:block}
@@ -255,6 +255,10 @@ body.ingame #hdr{display:none}
 @keyframes pin{from{transform:scale(.92);opacity:.3}to{transform:none;opacity:1}}
 .cmpt .rr td{font-weight:800}.cmpt .rr .me{color:#9cc3ff}.cmpt .rr .op{color:#ff8f8f}
 @media (orientation:portrait){#play{left:0;right:0}}
+.sndrow{display:flex;gap:8px;margin-top:8px}
+.sndt{flex:1;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--sub);font-weight:700;font-size:14px}
+.sndt.on{border-color:#5fb6ff;color:#fff;background:#1d4f8f}
+.k .st.gc{background:#f3d27a;color:#5a3a00}
 .pile.can{box-shadow:0 0 0 2px #45e0ff,0 0 10px rgba(69,224,255,.6)}
 
 </style>
@@ -265,11 +269,13 @@ body.ingame #hdr{display:none}
   <h2>TITAN：CPUと対戦</h2>
   <div class="note">シミュレーターと同じルール処理を、このページの中で動かしています。</div>
   <label for="mydeck">自分のデッキ</label>
-  <select id="mydeck"><option value="seiza">星座（ストラクチャー：メイン46＋EX11）</option><option value="eiyuu">英雄譚（カードプールのテーマ：メイン40）</option></select>
+  <select id="mydeck"><option value="seiza">星座（ストラクチャー：メイン46＋EX11）</option><option value="eiyuu">英雄譚（カードプールのテーマ：メイン40）</option><option value="haguruma2">歯車（第2版・テスト：メイン40）</option></select>
   <label for="opp">相手（CPU）のデッキ</label>
-  <select id="opp"><option value="first">ファースト</option><option value="ninigi">ニニギ（v0.7）</option></select>
+  <select id="opp"><option value="first">ファースト</option><option value="ninigi">ニニギ（v0.7）</option><option value="haguruma2">歯車（第2版・テスト）</option></select>
   <label for="firstp">先攻・後攻</label>
   <select id="firstp"><option value="r">ランダム</option><option value="0">自分が先攻</option><option value="1">自分が後攻</option></select>
+  <label>音</label>
+  <div class="sndrow" id="sndstart"></div>
   <button class="go" id="startbtn" disabled>読み込み中…</button>
   <button class="go" id="resume" hidden style="background:var(--sub)">続きから遊ぶ</button>
   <div id="loading" aria-live="polite">
@@ -309,6 +315,7 @@ body.ingame #hdr{display:none}
       <button class="rb" id="bLog"><b>▤</b>記録</button>
       <button class="rb" id="undo"><b>↶</b>戻す</button>
       <button class="rb" id="bHelp"><b>?</b>遊び方</button>
+      <button class="rb" id="bSnd"><b>♪</b>音</button>
     </div>
   </div>
   <div id="detail" hidden></div>
@@ -335,9 +342,135 @@ const KEY='titan-play-v2';
 function save(){try{localStorage.setItem(KEY,JSON.stringify(G))}catch(e){}}
 function loadSaved(){try{return JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){return null}}
 
+// ---------------------------------------------------------------- 効果音とBGM（ファイルを使わず、このページの中で音を作る）
+const SND=(()=>{
+  const SK='titan-sound';
+  let opt={se:true,bgm:true};
+  try{Object.assign(opt,JSON.parse(localStorage.getItem(SK)||'{}'))}catch(e){}
+  let ctx=null,out=null,seBus=null,bgmBus=null,noiseBuf=null,bgmOn=false,bgmT=null,nextT=0,stepI=0;
+  function saveOpt(){try{localStorage.setItem(SK,JSON.stringify(opt))}catch(e){}}
+  function init(){
+    if(ctx)return true;
+    const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return false;
+    try{ctx=new AC()}catch(e){return false}
+    out=ctx.createDynamicsCompressor();out.connect(ctx.destination);
+    seBus=ctx.createGain();seBus.gain.value=.55;seBus.connect(out);
+    bgmBus=ctx.createGain();bgmBus.gain.value=0;
+    const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=2600;bgmBus.connect(lp);lp.connect(out);
+    noiseBuf=ctx.createBuffer(1,ctx.sampleRate*.5,ctx.sampleRate);
+    const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+    return true;
+  }
+  // iPhone は画面に触れたときにしか音を鳴らし始められないので、最初のタップで準備する
+  function unlock(){
+    if(!init())return;
+    if(ctx.state!=='running')ctx.resume().catch(()=>{});
+    try{const b=ctx.createBuffer(1,1,22050),s=ctx.createBufferSource();s.buffer=b;s.connect(ctx.destination);s.start(0)}catch(e){}
+    if(opt.bgm&&!bgmOn&&!document.hidden)startBgm();
+  }
+  ['pointerdown','touchend','keydown'].forEach(ev=>window.addEventListener(ev,unlock,{capture:true,passive:true}));
+  document.addEventListener('visibilitychange',()=>{
+    if(!ctx)return;
+    if(document.hidden){stopBgm();ctx.suspend().catch(()=>{})}
+    else{ctx.resume().catch(()=>{});if(opt.bgm)startBgm()}
+  });
+  // 音1つ：周波数 f から f2 へ、dur 秒
+  function tone(f,dur,{type='sine',f2=null,vol=.3,at=0,atk=.005,bus=null}={}){
+    const t=ctx.currentTime+at,o=ctx.createOscillator(),g=ctx.createGain();
+    o.type=type;o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+dur);
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+atk);g.gain.exponentialRampToValueAtTime(.0008,t+dur);
+    o.connect(g);g.connect(bus||seBus);o.start(t);o.stop(t+dur+.05);
+  }
+  function noise(dur,{vol=.3,at=0,freq=1200,q=.8,type='bandpass',f2=null,bus=null}={}){
+    const t=ctx.currentTime+at,s=ctx.createBufferSource(),fl=ctx.createBiquadFilter(),g=ctx.createGain();
+    s.buffer=noiseBuf;fl.type=type;fl.frequency.setValueAtTime(freq,t);if(f2)fl.frequency.exponentialRampToValueAtTime(f2,t+dur);fl.Q.value=q;
+    g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0008,t+dur);
+    s.connect(fl);fl.connect(g);g.connect(bus||seBus);s.start(t);s.stop(t+dur+.02);
+  }
+  const N=m=>440*Math.pow(2,(m-69)/12);
+  const SFX={
+    tap(){tone(1200,.04,{type:'square',vol:.06})},
+    summon(){tone(N(67),.12,{type:'triangle',vol:.28});tone(N(74),.18,{type:'triangle',vol:.28,at:.07});noise(.18,{vol:.08,freq:3000,f2:6000,at:.02})},
+    set(){noise(.07,{vol:.18,freq:900,q:2});tone(220,.06,{type:'square',vol:.05,at:.01})},
+    spell(){[76,83,88].forEach((m,i)=>tone(N(m),.25,{type:'sine',vol:.18,at:i*.06}));noise(.3,{vol:.05,freq:7000,type:'highpass'})},
+    attack(){noise(.22,{vol:.35,freq:2500,f2:400,q:.7});tone(180,.2,{type:'sawtooth',f2:55,vol:.18})},
+    hit(){noise(.25,{vol:.4,freq:600,f2:120,q:.6,type:'lowpass'});tone(110,.25,{type:'sine',f2:40,vol:.4})},
+    cmp(){[0,.11,.22].forEach((a,i)=>{tone(140+i*30,.12,{type:'sine',f2:70,vol:.35,at:a});noise(.06,{vol:.12,freq:1500,at:a})})},
+    point(){[72,76,79,84].forEach((m,i)=>tone(N(m),.3,{type:'triangle',vol:.22,at:i*.07}))},
+    opoint(){[67,63,60].forEach((m,i)=>tone(N(m),.32,{type:'square',vol:.07,at:i*.11}))},
+    triumph(){[79,84,88,91].forEach((m,i)=>tone(N(m),.4,{type:'triangle',vol:.2,at:i*.05}));noise(.5,{vol:.06,freq:8000,type:'highpass',at:.1})},
+    turn(){tone(N(81),.5,{type:'sine',vol:.15});tone(N(88),.6,{type:'sine',vol:.1,at:.12})},
+    gear(){for(let i=0;i<4;i++){noise(.03,{vol:.22,freq:2200+i*200,q:4,at:i*.055});tone(900+i*80,.025,{type:'square',vol:.04,at:i*.055})}},
+    win(){[[60,0],[64,.12],[67,.24],[72,.36],[67,.56],[72,.68]].forEach(([m,a],i)=>tone(N(m),i>4?.9:.2,{type:'triangle',vol:.25,at:a}));[48,55].forEach(m=>tone(N(m),1.4,{type:'sine',vol:.15,at:.68}))},
+    lose(){[[67,0],[66,.25],[65,.5],[64,.75]].forEach(([m,a],i)=>tone(N(m),i>2?1:.28,{type:'square',vol:.07,at:a}));tone(N(40),1.6,{type:'sine',vol:.2,at:.75})}
+  };
+  function play(name){
+    if(!opt.se||!ctx||ctx.state!=='running'||!SFX[name])return;
+    try{SFX[name]()}catch(e){}
+  }
+  // 出来事1つ → 鳴らす音
+  function evName(e){
+    if(!e||!e.text)return null;const t=e.text;
+    if(e.cls==='turn')return 'turn';
+    if(e.cls==='titan')return e.who===1?'opoint':'point';
+    if(e.cls==='gear')return 'gear';
+    if(e.cls==='battle')return 'attack';
+    if(t.includes('凱旋'))return 'triumph';
+    if(t.includes('破壊'))return 'hit';
+    if(e.cls==='spell')return 'spell';
+    if(t.includes('召喚'))return 'summon';
+    if(t.includes('伏せ')||t.includes('セット'))return 'set';
+    return null;
+  }
+  const PRI=['opoint','point','triumph','gear','hit','attack','summon','spell','set','turn'];
+  function playEv(e){const n=evName(e);if(n)play(n)}
+  function playMany(evs){
+    let best=null;for(const e of evs){const n=evName(e);if(n&&(best===null||PRI.indexOf(n)<PRI.indexOf(best)))best=n}
+    if(best)play(best);
+  }
+  // ---- BGM：自作の短いループ（ラ短調・4小節×2）
+  const BPM=92,ST=60/BPM/2; // 8分音符
+  const CH=[[57,60,64],[53,57,60],[48,52,55],[55,59,62],[57,60,64],[53,57,60],[50,53,57],[52,56,59]];
+  const MEL=[76,null,74,72,null,69,72,74, 72,null,69,67,null,65,67,69, 67,null,64,67,72,null,71,72, 74,null,71,67,null,null,null,null,
+             76,null,79,76,74,null,72,74, 72,null,69,72,77,null,76,74, 74,null,72,69,null,65,69,72, 71,null,68,64,null,null,null,null];
+  function schedule(){
+    if(!bgmOn)return;
+    while(nextT<ctx.currentTime+.4){
+      const i=stepI%64,bar=Math.floor(i/8),c=CH[bar],t=nextT-ctx.currentTime;
+      if(i%8===0){tone(N(c[0]-12),ST*7.5,{type:'triangle',vol:.22,at:t,atk:.02,bus:bgmBus});c.forEach(m=>tone(N(m),ST*7.8,{type:'sine',vol:.05,at:t,atk:.25,bus:bgmBus}))}
+      if(i%8===4)tone(N(c[0]-12),ST*3.5,{type:'triangle',vol:.16,at:t,atk:.02,bus:bgmBus});
+      tone(N(c[i%3]+12),ST*.9,{type:'sine',vol:.035,at:t,bus:bgmBus});
+      const m=MEL[i];if(m)tone(N(m),ST*1.8,{type:'triangle',vol:.1,at:t,atk:.01,bus:bgmBus});
+      if(i%4===2)noise(.04,{vol:.035,freq:8000,type:'highpass',at:t,bus:bgmBus});
+      nextT+=ST;stepI++;
+    }
+    bgmT=setTimeout(schedule,120);
+  }
+  function startBgm(){
+    if(!ctx||bgmOn)return;bgmOn=true;
+    bgmBus.gain.cancelScheduledValues(ctx.currentTime);bgmBus.gain.setValueAtTime(bgmBus.gain.value,ctx.currentTime);bgmBus.gain.linearRampToValueAtTime(.5,ctx.currentTime+1.5);
+    nextT=ctx.currentTime+.1;schedule();
+  }
+  function stopBgm(){
+    bgmOn=false;clearTimeout(bgmT);
+    if(ctx){bgmBus.gain.cancelScheduledValues(ctx.currentTime);bgmBus.gain.setValueAtTime(0,ctx.currentTime)}
+  }
+  function set(k,v){
+    opt[k]=v;saveOpt();
+    if(k==='bgm'){if(v){unlock();startBgm()}else stopBgm()}
+    if(k==='se'&&v){unlock();setTimeout(()=>play('summon'),30)}
+  }
+  return {play,playEv,playMany,set,get:k=>opt[k]};
+})();
+function sndBtns(){
+  return ['se','bgm'].map(k=>`<button class="sndt${SND.get(k)?' on':''}" data-snd="${k}">${k==='se'?'効果音':'BGM'}　${SND.get(k)?'オン':'オフ'}</button>`).join('');
+}
+function refreshSnd(){document.querySelectorAll('.sndrow').forEach(el=>el.innerHTML=sndBtns())}
+refreshSnd();
+
 // ---------------------------------------------------------------- 読み込み（段階・進み具合・エラーを画面に出す）
 const LD={step:-1,last:Date.now(),t0:Date.now(),done:false,failed:false,errs:[]};
-const PY_FILES=['cards','engine','ext','themes','seiza_sd','ext2','poolbase','pool4','play'];
+const PY_FILES=['cards','engine','ext','themes','seiza_sd','ext2','poolbase','pool4','gear','play'];
 function ldStep(i,msg){
   LD.step=i;LD.last=Date.now();
   document.querySelectorAll('#ldsteps li').forEach((li,k)=>{li.className=k<i?'done':k===i?'now':''});
@@ -446,8 +579,9 @@ function go(){
   render();
   // 前回から増えた出来事のうち、CPUの行動と結果を1つずつ見せる
   const n=cur.ev.length,from=seenEv;seenEv=n;
-  const q=[];
-  if(from!==null&&n>from)for(let i=from;i<n;i++){const e=cur.ev[i];if(e.cls==='cmp')q.push({cmpAt:i});else if(playable(e))q.push(e)}
+  const q=[],mine=[];
+  if(from!==null&&n>from)for(let i=from;i<n;i++){const e=cur.ev[i];if(e.cls==='cmp')q.push({cmpAt:i});else if(playable(e))q.push(e);else mine.push(e)}
+  if(from!==null&&n>from)SND.playMany(mine);
   if(q.some(x=>x.cmpAt!=null||x.who===1))startPlay(q);else if(!cur.q)showEnd();
 }
 // ---- CPUの行動を1つずつ見せる
@@ -464,12 +598,13 @@ function nextPlay(){
   const lab=x.cls==='turn'?'':x.cls==='titan'?(x.who===1?'CPUの点':'あなたの点'):x.who===1?'CPU':x.who===0?'あなた':'';
   const pic=x.c&&TX[x.c]?`<div class="kw pk">${cardFace(fromTX(x.c))}</div>`:'';
   el.innerHTML=`<div class="pb ${side}${x.cls==='turn'?' turn':''}">${pic}<div class="pt">${lab?`<div class="pw">${lab}</div>`:''}<div class="tx">${esc(x.text)}</div></div></div><div class="ph">${playI} / ${playN}　画面をタップで次へ</div><button class="pskip" id="pskip">最後までとばす</button>`;
-  el.hidden=false;
+  el.hidden=false;SND.playEv(x);
   playT=setTimeout(nextPlay,x.cls==='turn'?1000:1600);
 }
 function skipPlay(){clearTimeout(playT);const cm=playQ.filter(x=>x.cmpAt!=null).pop();playQ=cm?[cm]:[];nextPlay()}
 function cmpCount(){return cur.ev.filter(e=>e.cls==='cmp').length}
 function showCmp(at){
+  SND.play('cmp');
   const ev=cur.ev;let i=at!=null?at:ev.length-1;while(i>=0&&ev[i].cls!=='cmp')i--;
   if(i<0)return;
   const c=ev[i].cmp,moves=[];
@@ -533,6 +668,7 @@ function cardFace(c,o={}){
   }else{
     top=`<span class="lv">${esc(kindJa({k:kd,s:c.s||t.s}))}</span>`;
     if(c.set)st='伏せ';
+    if(c.gc!=null){st=`ギア${c.gc}`;stc='gc'}
   }
   return `<div class="${cls}" data-u="${c.uid}" data-c="${esc(c.cid)}">${top}<span class="n">${esc(short(c.n||t.n))}</span>${st?`<span class="st ${stc}">${st}</span>`:''}</div>`;
 }
@@ -744,6 +880,7 @@ function closeModal(){$('#modal').classList.remove('on');if(cmpOpen){cmpOpen=fal
 function showEnd(){
   const r=cur.result,w=r.winner;
   const word=w===0?'勝利':w===1?'敗北':'引き分け';
+  SND.play(w===0?'win':w===1?'lose':'turn');
   const why=r.cause==='titan'?`${w===0?'あなた':'CPU'}が先に3点取りました`:r.cause==='deckout'?`${w===0?'CPU':'あなた'}の山札が切れました`:'80ターンで引き分けになりました';
   showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>`,'end',true);
 }
@@ -797,6 +934,7 @@ document.addEventListener('click',e=>{
     if(b.id==='mclose'){closeModal();return}
     if(b.id==='startbtn'){newGame();return}
     if(b.id==='resume'){G=loadSaved();seenEv=null;go();return}
+    if(b.dataset.snd){SND.set(b.dataset.snd,!SND.get(b.dataset.snd));refreshSnd();return}
     if(b.id==='rotok'){document.body.classList.add('nohint');return}
     if(!cur&&!$('#start').hidden)return;
     if(b.id==='undo'){closeModal();undo();return}
@@ -809,6 +947,7 @@ document.addEventListener('click',e=>{
     if(b.id==='cmpgo'){closeModal();return}
     if(b.id==='bLog'){showLog();return}
     if(b.id==='bHelp'){showHelp();return}
+    if(b.id==='bSnd'){showModal(`<button class="tb close" id="mclose">閉じる</button><h3>音</h3><div class="st">タップで切り替えます。iPhone のマナーモード中は鳴りません。</div><div class="sndrow">${sndBtns()}</div>`);return}
     if(b.id==='bAll'){if(freeTurn()){mode={t:'all'};hideDetail()}else sheetMin=false;render();return}
     if(b.id==='phase'){if(freeTurn()){mode={t:'phase'};selU=null;hideDetail();render()}return}
     if(b.id==='dclose'){selU=null;hideDetail();if(mode&&mode.t==='card')mode=null;render();return}

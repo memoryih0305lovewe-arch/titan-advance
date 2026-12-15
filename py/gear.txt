@@ -1,0 +1,417 @@
+# -*- coding: utf-8 -*-
+"""歯車テーマ 第2版（ギアカウンター版）を対戦ページで遊ぶための処理（2026-12-15、対戦アプリ室）
+
+元：テーマ制作室 gear/gear2.py（第2版、勝率42.1%を測った設定）と gear/テーマ構成.md。
+測った時と同じ設定だけを残した（かみ合わせあり・しきい値3と6・高速は6つ取り除く・逆回転3つ・
+ドライブ④の+1000はバトルの戦闘だけ・溶鉱炉と強化案は入れない）。
+CPU の動きは gear2.py と同じ。あなたが使うときの選択肢は play.py が出す。
+play.py より先に読み込むこと（engine・ext の関数を差し替えるため）。
+"""
+import engine
+import ext
+import ext2
+from cards import CardDef
+import poolbase as pb
+
+T = 'haguruma'
+MID, HIGH, COST, REV_COST = 3, 6, 6, 3
+HV = 0.8
+
+
+def _E(g, who, text, cls=''):
+    f = getattr(g, 'E', None)
+    if f is not None:
+        f(who, text, cls)
+
+
+# ---------------------------------------------------------------- CPU の判断（gear2.py と同じ）
+_ace_prev = engine.is_ace
+
+
+def _is_ace(c):
+    if c.d.eff.get('gear') == 'high':
+        return False
+    return _ace_prev(c)
+
+
+engine.is_ace = _is_ace
+
+_mv_prev = engine.mval
+
+
+def _mval2(c, prm=None):
+    d = c.d if hasattr(c, 'd') else c
+    if HV and d.eff.get('gear') == 'high':
+        return HV
+    return _mv_prev(c, prm)
+
+
+engine.mval = _mval2
+ext._mval = _mval2
+ext2._mval = _mval2
+
+_tval_prev = ext.tval
+
+
+def _tval(g, p, c):
+    if c.d.eff.get('gearbox'):
+        have = any(x.d.eff.get('gearbox') for x in p.hand + p.st)
+        return 0.2 if have else 9.0
+    return _tval_prev(g, p, c)
+
+
+ext.tval = _tval
+
+
+# ---------------------------------------------------------------- カード
+def M(cid, name, lv, atk, df, **e):
+    e['theme'] = T
+    e['race'] = '機械'
+    return CardDef(cid, name, 'monster', 'effect', lv, atk, df, e)
+
+
+def S(cid, name, sub, **e):
+    e['theme'] = T
+    return CardDef(cid, name, 'spell', sub, 0, 0, 0, e)
+
+
+C = {}
+C['HN01'] = S('HN01', '歯車の変速機', 'continuous', gearbox=True)
+C['HN02'] = M('HN02', '低速歯車コグ', 1, 300, 300, gear='low', on_sum=[('ss', 'hand', {'theme': T, 'maxlv': 2}, 1)])
+C['HN03'] = M('HN03', '低速歯車ピニオン', 2, 700, 600, gear='low', ss_hand={'race_field': '機械'})
+C['HN04'] = M('HN04', '低速歯車ラチェット', 4, 1400, 1000, gear='low', on_ns=[('search', {'theme': T, 'not_self': True}, 1)])
+C['HN05'] = M('HN05', '低速歯車スプロケット', 4, 500, 500, gear='low', on_sum=[('ss', 'deck', {'theme': T, 'maxlv': 2}, 1)])
+C['HN06'] = M('HN06', '中速歯車ドライブ', 6, 2000, 1800, gear='mid', ss_only=True)
+C['HN07'] = M('HN07', '高速歯車ヴィンテージ', 8, 2800, 2400, gear='high', ss_only=True, museum2=True)
+C['HN08'] = S('HN08', '歯車の組立', 'normal', actions=[('ss', 'deck', {'theme': T, 'maxlv': 4}, 1)], prio=3)
+C['HN09'] = S('HN09', '歯車の設計', 'normal', actions=[('draw', 2)], cond={'theme_field': 2}, prio=1)
+# 旧カードのまま（本部 cardpool の HG13・HG03・HG04 と同じ）
+C['HG13'] = CardDef('HG13', '歯車の油差し', 'spell', 'quick', 0, 0, 0,
+                    dict(theme=T, win='boost_theme', amt=400, lv=1, own_turn_only=True))
+C['HG03'] = CardDef('HG03', '歯車の兵隊', 'monster', 'effect', 3, 800, 800,
+                    dict(theme=T, self_bonus=('ATK', 300, 'per_theme_field')))
+C['HG04'] = CardDef('HG04', '歯車の盾', 'monster', 'effect', 3, 600, 1000,
+                    dict(theme=T, self_bonus=('DEF', 300, 'per_theme_field')))
+
+COUNTS = [('HN01', 3), ('HN02', 3), ('HN03', 3), ('HN04', 3), ('HN05', 3), ('HN06', 3), ('HN07', 3), ('HN08', 3),
+          ('HN09', 2), ('HG13', 2), ('HG03', 2), ('HG04', 2)]
+_main = [C[c] for c, n in COUNTS for _ in range(n)]
+assert len(_main) == 32
+DECK = (_main + list(pb.DEF8), [])
+
+_ONE = "このカード名の効果は1ターンに1度しか使用できない。\n"
+TEXT = {
+    'HN01': "「歯車の変速機」は自分フィールドに1枚しか表側表示で存在できない。\n①：自分フィールドに「歯車」モンスターが召喚・特殊召喚されるたびに発動する。自分フィールドの「歯車」モンスターの数だけ、このカードにギアカウンターを置く。\n②：1ターンに1度、自分メインフェイズに、このカードのギアカウンターを3つ取り除き、相手フィールドのモンスター1体を対象として発動できる。そのモンスターを持ち主の手札に戻す。",
+    'HN02': "【機械族】\n" + _ONE + "①：このカードが召喚・特殊召喚に成功した場合に発動できる。手札からレベル2以下の「歯車」モンスター1体を特殊召喚する。",
+    'HN03': "【機械族】\nこのカード名の①の方法による特殊召喚は1ターンに1度しかできない。\n①：自分フィールドに機械族モンスターが存在する場合、このカードは手札から特殊召喚できる。",
+    'HN04': "【機械族】\n" + _ONE + "①：このカードが召喚に成功した場合に発動できる。デッキから「低速歯車ラチェット」以外の「歯車」カード1枚を手札に加える。",
+    'HN05': "【機械族】\n" + _ONE + "①：このカードが召喚・特殊召喚に成功した場合に発動できる。デッキからレベル2以下の「歯車」モンスター1体を特殊召喚する。",
+    'HN06': "【機械族】\nこのカードは通常召喚できない。①の方法でのみ特殊召喚できる。このカード名の①の方法による特殊召喚、③の効果はそれぞれ1ターンに1度しかできない。\n①：自分フィールドの「歯車の変速機」のギアカウンターを3つ取り除き、自分フィールドのモンスター1体をリリースして、このカードを手札・デッキから特殊召喚できる。\n②：このカードが特殊召喚に成功した場合に発動できる。自分の墓地・デッキから「歯車」モンスター1体を選び、装備魔法カード扱いとしてこのカードに装備する。\n③：自分メインフェイズに発動できる。このカードの②の効果で装備しているモンスターの「召喚・特殊召喚に成功した場合」の効果1つを選び、その効果を適用する。\n④：このカードの攻撃宣言時に発動する。このカードの攻撃力はバトルフェイズ終了時まで1000アップする。",
+    'HN07': "【機械族】\nこのカードは通常召喚できない。①の方法でのみ特殊召喚できる。このカード名の①の方法による特殊召喚、④の効果はそれぞれ1ターンに1度しかできない。\n①：自分フィールドの「歯車の変速機」のギアカウンターが6つ以上の場合、そのギアカウンターを6つ取り除き、自分フィールドの「歯車」モンスター1体を墓地へ送って、このカードを手札・デッキから特殊召喚できる。\n②：このカードの攻撃力は、自分フィールドの「歯車」モンスターの数×200アップする。\n③：このカードの守備力は、相手フィールドのモンスターの数×200アップする。\n④：このカードの凱旋が確定した場合に発動できる。自分のデッキからカードを3枚選び、裏側で相手に見せ、相手はその中から1枚を選ぶ。そのカードを自分の手札に加え、残りはデッキに戻してシャッフルする。手札に加えたカードが「高速歯車ヴィンテージ」だった場合、相手は手札を1枚選んで捨てる。",
+    'HN08': "このカード名のカードは1ターンに1枚しか発動できない。\n①：デッキからレベル4以下の「歯車」モンスター1体を特殊召喚する。",
+    'HN09': "このカード名のカードは1ターンに1枚しか発動できない。\n①：自分フィールドに「歯車」モンスターが2体以上存在する場合に発動できる。自分はデッキから2枚ドローする。",
+    'HG13': pb.boost_all('歯車', 400, 1),
+    'HG03': "①：このカードの攻撃力は、自分フィールドの他の「歯車」モンスターの数×300アップする。",
+    'HG04': "①：このカードの守備力は、自分フィールドの他の「歯車」モンスターの数×300アップする。",
+}
+
+
+# ---------------------------------------------------------------- 種族の条件（ピニオン）
+_cond_prev = ext.cond_ok
+
+
+def _cond_ok(g, p, c, cond):
+    if cond and 'race_field' in cond:
+        if not any(m.face_up and m.d.eff.get('race') == cond['race_field'] for m in p.monsters()):
+            return False
+        cond = {k: v for k, v in cond.items() if k != 'race_field'}
+    return _cond_prev(g, p, c, cond)
+
+
+ext.cond_ok = _cond_ok
+
+
+# ---------------------------------------------------------------- ギアカウンター
+def gearbox(g, p):
+    b = [x for x in p.st if x.d.eff.get('gearbox')]
+    return b[0] if b else None
+
+
+def gcount(g, p):
+    b = gearbox(g, p)
+    if b is None:
+        return 0
+    return getattr(g, 'gcnt', {}).get(b.uid, 0)
+
+
+def card_count(g, s):
+    if not s.d.eff.get('gearbox'):
+        return None
+    return getattr(g, 'gcnt', {}).get(s.uid, 0)
+
+
+def gset(g, p, n):
+    b = gearbox(g, p)
+    if b is not None:
+        if not hasattr(g, 'gcnt'):
+            g.gcnt = {}
+        g.gcnt[b.uid] = n
+
+
+def gremove(g, p, n, why):
+    k = gcount(g, p)
+    gset(g, p, max(0, k - n))
+    _E(g, p.idx, f"変速機のギアカウンターを{n}つ取り除いた（{why}、残り{max(0, k - n)}）", 'gear')
+
+
+def gadd(g, p, n):
+    b = gearbox(g, p)
+    if b is None or n <= 0:
+        return
+    if not hasattr(g, 'gcnt'):
+        g.gcnt = {}
+    g.gcnt[b.uid] = g.gcnt.get(b.uid, 0) + n
+    g.use(p.idx, 'gc_add', n)
+    _E(g, p.idx, f"歯車がかみ合って、変速機にギアカウンター＋{n}（合計{g.gcnt[b.uid]}）", 'gear')
+
+
+_ost_prev = ext2.PoolGame.on_summon_triggers
+
+
+def _ost(self, p, c, how, from_hand):
+    if c.d.kind == 'monster' and c.d.eff.get('gear') and how in ('normal', 'tribute', 'special'):
+        n = sum(1 for m in p.monsters() if m.face_up and m.d.eff.get('gear'))
+        gadd(self, p, n)
+    return _ost_prev(self, p, c, how, from_hand)
+
+
+ext2.PoolGame.on_summon_triggers = _ost
+
+_lst_prev = engine.Game.leave_st
+
+
+def _leave_st(self, s):
+    if hasattr(self, 'gcnt'):
+        self.gcnt.pop(s.uid, None)
+    return _lst_prev(self, s)
+
+
+engine.Game.leave_st = _leave_st
+
+
+def place_gearbox(g, p, b):
+    p.hand.remove(b)
+    b.set_turn = g.turn
+    p.st.append(b)
+    if not hasattr(g, 'gcnt'):
+        g.gcnt = {}
+    g.gcnt[b.uid] = 0
+    g.use(p.idx, 'gearbox_set')
+
+
+def equip_cands(p, d):
+    """ドライブ②で装備できるカード（墓地を先に）"""
+    return [x for x in p.gy + p.deck if x.d.kind == 'monster' and x.d.eff.get('theme') == T and x is not d]
+
+
+def do_equip(g, p, d, x):
+    src = p.gy if x in p.gy else p.deck
+    src.remove(x)
+    if src is p.deck:
+        g.shuffle(p)
+    x.reset()
+    x.equipped_to = d
+    d.equips.append(x)
+    p.st.append(x)
+    g.use(p.idx, 'drive_equip')
+    _E(g, p.idx, f"{x.d.name} を{'墓地' if src is p.gy else 'デッキ'}から {d.d.name} に装備した", 'spell')
+
+
+def drive_acts(e):
+    return e.d.eff.get('on_sum', []) + e.d.eff.get('on_ns', [])
+
+
+# ---------------------------------------------------------------- CPU のメインフェイズ（gear2.py と同じ）
+def _pick_from(p, tier):
+    h = [x for x in p.hand if x.d.eff.get('gear') == tier]
+    if h:
+        return h[0], p.hand
+    d = [x for x in p.deck if x.d.eff.get('gear') == tier]
+    if d:
+        return d[0], p.deck
+    return None, None
+
+
+def _drive_equip(g, p, d):
+    if d not in p.mz or len(p.st) >= 5:
+        return
+    cand = [x for x in p.gy + p.deck if x.d.kind == 'monster' and x.d.eff.get('theme') == T and x.d.eff.get('gear') in ('low', None)]
+    if not cand:
+        return
+
+    def sc(x):
+        e = x.d.eff
+        v = 0
+        if e.get('on_sum'):
+            v += 3 + (1 if e['on_sum'][0][1] == 'deck' else 0)
+        elif e.get('on_ns'):
+            v += 2
+        return v + (0.5 if x in p.gy else 0)
+    do_equip(g, p, d, max(cand, key=sc))
+
+
+_main_prev = engine.main_step
+
+
+def g2_main(g, p, phase):
+    if not any(x.d.eff.get('gear') for x in p.deck + p.hand + p.mz + p.gy):
+        return _main_prev(g, p, phase)
+    turn = g.turn
+    can_spell = p.lock_until < turn
+    if can_spell and gearbox(g, p) is None and len(p.st) < 5:
+        b = next((x for x in p.hand if x.d.eff.get('gearbox')), None)
+        if b:
+            place_gearbox(g, p, b)
+            return True
+    n = gcount(g, p)
+    if n >= HIGH and ('shift', 'high') not in p.opt:
+        mats = [m for m in p.mz if m.face_up and m.d.eff.get('gear') and m.d.eff.get('gear') != 'high']
+        x, src = _pick_from(p, 'high')
+        if mats and x:
+            p.opt.add(('shift', 'high'))
+            gremove(g, p, COST, '高速へバトンタッチ')
+            mt = min(mats, key=lambda m: _mval2(m, p.prm))
+            _E(g, p.idx, f"{mt.d.name} を墓地へ送った", 'bad')
+            g.to_gy(mt)
+            g.summon(p, x, 'special', 'ATK', src)
+            if src is p.deck:
+                g.shuffle(p)
+            g.use(p.idx, 'shift_high')
+            return True
+    if n >= MID and ('shift', 'mid') not in p.opt:
+        lows = [m for m in p.mz if m.face_up and m.d.eff.get('gear') not in ('mid', 'high')]
+        x, src = _pick_from(p, 'mid')
+        if lows and x:
+            p.opt.add(('shift', 'mid'))
+            gremove(g, p, MID, '中速へバトンタッチ')
+            g.release(min(lows, key=lambda m: _mval2(m, p.prm)))
+            g.summon(p, x, 'special', 'ATK', src)
+            if src is p.deck:
+                g.shuffle(p)
+            g.use(p.idx, 'shift_mid')
+            _drive_equip(g, p, x)
+            return True
+    if ('drv3',) not in p.opt:
+        for d in [m for m in p.mz if m.face_up and m.d.eff.get('gear') == 'mid']:
+            for e in d.equips:
+                acts = drive_acts(e)
+                if acts and ext.act_useful(g, p, acts[0], e):
+                    p.opt.add(('drv3',))
+                    g.use(p.idx, 'drive3')
+                    _E(g, p.idx, f"{d.d.name} の③：装備した {e.d.name} の効果を使う", 'spell')
+                    g.do_actions(p, acts, e)
+                    return True
+    if phase == 1 and gcount(g, p) >= REV_COST and ('rev', 'box') not in p.opt:
+        o = g.P[1 - p.idx]
+        tg = [m for m in o.monsters() if not g.protected(m)]
+        if tg:
+            p.opt.add(('rev', 'box'))
+            gremove(g, p, REV_COST, '逆回転')
+            reverse(g, p, max(tg, key=lambda m: _mval2(m, o.prm)))
+            return True
+    return _main_prev(g, p, phase)
+
+
+def reverse(g, p, x):
+    o = g.P[x.owner]
+    g.remove_from_field(x)
+    x.reset()
+    if not x.d.eff.get('token'):
+        (o.extra if x.d.extra else o.hand).append(x)
+    g.use(p.idx, 'reverse')
+    _E(g, p.idx, f"逆回転：{x.d.name} を持ち主の手札に戻した", 'bad')
+
+
+engine.main_step = g2_main
+
+
+# ---------------------------------------------------------------- 数値（ヴィンテージ②③、ドライブ④）
+_iv_prev = ext2.PoolGame.item_value
+
+
+def _item_value(self, m, item):
+    v = _iv_prev(self, m, item)
+    if m.neg_turn == self.turn or m not in self.P[m.owner].monsters():
+        return v
+    if m.d.eff.get('gear') == 'high':
+        if item == 'ATK':
+            v += 200 * sum(1 for x in self.P[m.owner].monsters() if x.face_up and x.d.eff.get('theme') == T)
+        elif item == 'DEF':
+            v += 200 * len(self.P[1 - m.owner].monsters())
+    return v
+
+
+ext2.PoolGame.item_value = _item_value
+
+_batk_prev = engine.battle_atk
+CUR = {'p': None}     # いまバトルフェイズのプレイヤー（ドライブ④）
+
+
+def _battle_atk(m):
+    v = _batk_prev(m)
+    if m.d.eff.get('gear') == 'mid' and CUR['p'] is not None and m.owner == CUR['p']:
+        v += 1000
+    return v
+
+
+engine.battle_atk = _battle_atk
+
+
+# ---------------------------------------------------------------- 骨董品（ヴィンテージ④）
+HOOK = {'museum': None}   # play.py が人の選択を入れる
+
+
+def museum_cpu(g, q, m):
+    key = ('mu2', m.d.cid)
+    if key in q.opt or len(q.deck) < 3:
+        return
+    q.opt.add(key)
+    g.use(q.idx, 'museum2')
+    same = [x for x in q.deck if x.d.cid == m.d.cid][:2]
+    rest = sorted([x for x in q.deck if x.d.cid != m.d.cid], key=lambda y: -_tval(g, q, y))
+    pick = same + rest[:3 - len(same)]
+    return pick
+
+
+def museum_finish(g, q, m, x, discard_pick=None):
+    q.deck.remove(x)
+    q.hand.append(x)
+    g.shuffle(q)
+    if x.d.cid == m.d.cid:
+        o = g.P[1 - q.idx]
+        g.use(q.idx, 'museum2_hit')
+        if o.hand:
+            y = discard_pick(o) if discard_pick else min(o.hand, key=lambda z: engine.hand_value(g, o, z))
+            o.hand.remove(y)
+            o.gy.append(y)
+            _E(g, o.idx, f"骨董品が当たり：{y.d.name} を手札から捨てた", 'bad')
+
+
+_adv_prev = ext2.PoolGame.advance_phase
+
+
+def _advance(self, tpi):
+    before = {q.idx: [m for m in q.monsters() if m.d.eff.get('museum2')] for q in self.P}
+    _adv_prev(self, tpi)
+    for q in self.P:
+        for m in before[q.idx]:
+            if m in q.triumph:
+                if HOOK['museum']:
+                    HOOK['museum'](self, q, m)
+                else:
+                    pick = museum_cpu(self, q, m)
+                    if pick:
+                        museum_finish(self, q, m, self.rng.choice(pick))
+
+
+ext2.PoolGame.advance_phase = _advance
