@@ -253,6 +253,10 @@ body.ingame #hdr{display:none}
 #play .pb.me .pw{color:#9cc3ff}#play .pb.res .pw{color:#ffd76a}
 #play .tx{font-size:15px;font-weight:700;line-height:1.4;color:#fff}
 #play .pb.atk{border-width:3px}
+.devonly{display:none}body.dev .devonly{display:block}
+#devbadge{margin:6px 0;padding:6px 10px;border-radius:8px;background:#fff3cd;color:#6b4b00;font-size:12.5px;font-weight:700}
+.devcopy{display:block;width:100%;margin:6px 0 10px;min-height:40px;border-radius:8px;border:1.5px solid #e8c25a;background:#2a2410;color:#ffd76a;font-weight:800;font-size:14px}
+#devta{width:100%;height:160px;font-size:11px;margin-top:6px}
 #play .rs{margin-top:6px;font-size:14px;font-weight:800;line-height:1.4}
 #play .rs .me{color:#9cc3ff}#play .rs .op{color:#ff8f8f}
 #play .ph{font-size:11px;color:#cfd8ee;background:rgba(0,0,0,.5);border-radius:10px;padding:2px 10px}
@@ -272,7 +276,8 @@ body.ingame #hdr{display:none}
 <body>
 <header id="hdr"><h1>TITAN ADVANCE 試しプレイ</h1></header>
 <div id="start">
-  <h2>TITAN：CPUと対戦</h2>
+  <h2 id="ttl">TITAN：CPUと対戦</h2>
+  <div id="devbadge" class="devonly">開発モード：対戦中の「記録」と結果の画面に「報告用にコピー」が出ます</div>
   <div class="note">シミュレーターと同じルール処理を、このページの中で動かしています。</div>
   <label for="mydeck">自分のデッキ</label>
   <select id="mydeck"><option value="seiza">星座（ストラクチャー：メイン46＋EX11）</option><option value="eiyuu">英雄譚（カードプールのテーマ：メイン40）</option><option value="haguruma2">歯車（第3版・テスト：メイン40）</option></select>
@@ -911,7 +916,55 @@ function showEnd(){
   const word=w===0?'勝利':w===1?'敗北':'引き分け';
   SND.play(w===0?'win':w===1?'lose':'turn');
   const why=r.cause==='titan'?`${w===0?'あなた':'CPU'}が先に3点取りました`:r.cause==='sudden'?`サドンデスで${w===0?'あなた':'CPU'}が先に1点取りました`:r.cause==='deckout'?`${w===0?'CPU':'あなた'}の山札が切れました`:'80ターンで引き分けになりました';
-  showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>`,'end',true);
+  showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>${devBtn()}`,'end',true);
+}
+// ---- 開発モード（報告用にコピー）
+const APPVER='2026-12-15d';
+const DEV={get(){try{return localStorage.getItem('titan-dev')==='1'}catch(e){return false}},set(v){try{localStorage.setItem('titan-dev',v?'1':'0')}catch(e){}}};
+{const m=location.search.match(/[?&]dev=([01])/);if(m)DEV.set(m[1]==='1')}
+function refreshDev(){document.body.classList.toggle('dev',DEV.get())}
+refreshDev();
+let devTaps=[];
+function devTap(){
+  const t=Date.now();devTaps=devTaps.filter(x=>t-x<3000);devTaps.push(t);
+  if(devTaps.length>=5){devTaps=[];DEV.set(!DEV.get());refreshDev();showModal(`<button class="tb close" id="mclose">閉じる</button><h3>開発モード ${DEV.get()?'オン':'オフ'}</h3><div class="st">${DEV.get()?'対戦中の「記録」と結果の画面に「報告用にコピー」が出ます。':'「報告用にコピー」は出なくなりました。'}タイトルを続けて5回タップすると切り替わります。</div>`,'dark',true)}
+}
+function devBtn(){return DEV.get()&&G&&cur?`<button class="devcopy" id="devcopy">報告用にコピー（開発用）</button>`:''}
+function reportCode(){
+  const o={v:APPVER,d:G.deck,o:G.opp,f:G.first,s:G.seed,c:G.choices};
+  return 'TITAN1:'+btoa(unescape(encodeURIComponent(JSON.stringify(o))));
+}
+function reportText(){
+  const S=cur.state,me=S.P[0],op=S.P[1],nm=c=>c&&!c.hidden?c.n:'裏側のカード';
+  const mon=m=>m.hidden?`裏側（${m.pos==='ATK'?'攻撃':'守備'}表示）`:`${m.n}（${m.pos==='ATK'?'攻':'守'}・攻${m.v?m.v.ATK:m.a}/守${m.v?m.v.DEF:m.df}/Lv${m.v?m.v.LV:m.lv}${m.up===false?'・裏':''}）`;
+  const side=(p,who)=>{
+    const L=[];
+    L.push(`${who}：点${p.pos}/3・山札${p.deck}・手札${Array.isArray(p.hand)?p.hand.length:p.hand}`);
+    L.push(`  モンスター：${p.mz.length?p.mz.map(mon).join('、'):'なし'}${p.ez?'／EX：'+mon(p.ez):''}`);
+    L.push(`  魔法・罠：${p.st.length?p.st.map(c=>c.hidden?'伏せ':nm(c)+(c.gc!=null?`（ギア${c.gc}）`:'')+(c.set?'（伏せ）':'')).join('、'):'なし'}${p.fz?'／フィールド：'+nm(p.fz):''}`);
+    if(Array.isArray(p.hand))L.push(`  手札：${p.hand.map(nm).join('、')||'なし'}`);
+    L.push(`  墓地：${p.gy.length}枚　凱旋：${p.tri.length}枚　除外：${p.ban.length}枚`);
+    return L.join('\n');
+  };
+  const ev=cur.ev.slice(-80).map(e=>e.cls==='cmp'?'【二項目比較】':(e.who===0?'あなた：':e.who===1?'CPU：':'')+e.text);
+  const r=cur.result;
+  return [
+    '【TITAN テストプレイ記録】',
+    `版：${APPVER}　あなた：${cur.names?cur.names.me:G.deck}　CPU：${cur.names?cur.names.opp:G.opp}`,
+    `いま：ターン${S.turn}・${S.phase||''}${S.sd?'・サドンデス中':''}${r?`　結果：${r.winner===0?'あなたの勝ち':r.winner===1?'CPUの勝ち':'引き分け'}`:''}`,
+    cur.q?`聞かれていること：${cur.q.prompt||cur.q.kind}`:'',
+    side(me,'あなた'),side(op,'CPU'),
+    `―― 出来事（古い順・最新${ev.length}件）――`,...ev,
+    '―― 再現コード（この行から下をそのまま）――',reportCode()
+  ].filter(x=>x!=='').join('\n');
+}
+async function devCopy(){
+  const t=reportText();
+  let ok=false;
+  try{await navigator.clipboard.writeText(t);ok=true}catch(e){}
+  const b=$('#devcopy');
+  if(ok){if(b){b.textContent='コピーしました。チャットに貼ってください';setTimeout(()=>{if(b)b.textContent='報告用にコピー（開発用）'},2500)}}
+  else{showModal(`<button class="tb close" id="mclose">閉じる</button><h3>報告用の記録</h3><div class="st">自動でコピーできませんでした。下の文を長押しで全部選んでコピーしてください。</div><textarea id="devta" readonly>${esc(t)}</textarea>`,'dark');const ta=$('#devta');if(ta){ta.focus();ta.select()}}
 }
 function showLog(){
   const ev=cur.ev.slice(-200).reverse();
@@ -920,7 +973,7 @@ function showLog(){
     const who=e.who===0?'p0':e.who===1?'p1':'';
     return `<div class="ev ${who} ${e.cls}">${esc((e.who===0?'あなた：':e.who===1?'CPU：':'')+e.text)}</div>`;
   }).join('');
-  showModal(`<button class="tb close" id="mclose">閉じる</button><h3>出来事の記録（新しい順）</h3><div id="logl">${h}</div>`);
+  showModal(`<button class="tb close" id="mclose">閉じる</button><h3>出来事の記録（新しい順）</h3>${devBtn()}<div id="logl">${h}</div>`);
 }
 function showHelp(){
   showModal(`<button class="tb close" id="mclose">閉じる</button><h3>遊び方</h3><ul class="howto">
@@ -956,6 +1009,7 @@ function phaseTo(p){
 document.addEventListener('click',e=>{
   const t=e.target;
   if(t.id==='modal'){closeModal();return}
+  if(t.id==='ttl'){devTap();return}
   const b=t.closest('button');
   if(b&&b.id==='pskip'){skipPlay();return}
   if(t.closest('#play')){nextPlay();return}
@@ -965,6 +1019,7 @@ document.addEventListener('click',e=>{
     if(b.id==='resume'){G=loadSaved();seenEv=null;go();return}
     if(b.dataset.snd){SND.set(b.dataset.snd,!SND.get(b.dataset.snd));refreshSnd();return}
     if(b.dataset.spd){SPD.set(b.dataset.spd);refreshSpd();return}
+    if(b.id==='devcopy'){devCopy();return}
     if(b.id==='rotok'){document.body.classList.add('nohint');return}
     if(!cur&&!$('#start').hidden)return;
     if(b.id==='undo'){closeModal();undo();return}
