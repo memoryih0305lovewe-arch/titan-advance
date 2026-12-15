@@ -379,7 +379,12 @@ class PlayGame(ThemeGame):
         self.last_cmp = None
         tri = [len(q.triumph) for q in self.P]
         pos = [q.pos for q in self.P]
-        ThemeGame.advance_phase(self, tpi)
+        try:
+            ThemeGame.advance_phase(self, tpi)
+        except GameOver:
+            # 比較で3点に届いて勝負が決まったときも、点の動きを記録に残す（比較の結果の表示に使う）
+            self.after_adv(pos)
+            raise
         for q in self.P:
             for c in q.triumph[tri[q.idx]:]:
                 self.E(q.idx, f"{nm(c)} が勝って凱旋（場から離れた）", 'good', c)
