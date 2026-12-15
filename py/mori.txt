@@ -1,0 +1,127 @@
+# -*- coding: utf-8 -*-
+"""森（基本セット、2026-12-16）：本部の今のカードのまま
+
+カードの文は本部 themes/直し版_星座・聖騎士・森.md（12-15の直しまで入った版）。
+デッキは本部の総当たり（keystone/sync_1215、土台 keystone/keep/measure_1215/setup1215.py）と同じ：
+  メイン 森24枚＋城壁8枚＋共通の守り8枚＋要カード「森の長老樹」3枚＝43枚、EX 巨獣3・古木3・王2。
+  小型4種は②（比較の敗北でEX）なし・攻守−200（fix_list.py の B2+C）。
+EXの出し方（根を張った森）：自分メインフェイズに、前のターンから場にいる「森」1体をリリースしてEXから特殊召喚
+  （森の王はほかの「森」1体も追加でリリース）。CPUの判断は setup1215.py の mori_main と同じ。
+"""
+import itertools
+import engine
+import ext
+import themes
+from cards import CardDef
+
+T = 'mori'
+CARDS, TEXT = {}, {}
+OPT = "このカード名の効果は1ターンに1度しか使用できない。\n"
+EXHEAD = "このカードはEXデッキからのみ特殊召喚できる。\n"
+ROOT = ("①：このカードは、自分メインフェイズに、次の条件を満たし、コストを払って、EXデッキから特殊召喚できる。\n"
+        "条件：前のターンから自分のモンスターゾーンに存在する「森」モンスターがいる（根を張った森）。\n")
+
+
+def Mo(cid, name, lv, atk, df, text, extra=False, **eff):
+    eff['theme'] = T
+    d = CardDef(cid, name, 'monster', 'effect', lv, atk, df, eff, extra=extra)
+    CARDS[cid] = d
+    TEXT[cid] = text
+    return d
+
+
+Mo('I01', '森の導き手', 3, 1300, 1200, OPT + "①：このカードが召喚・特殊召喚に成功した場合に発動できる。デッキからレベル4以下の「森」モンスター1体を手札に加える。",
+   on_sum=[('search', {'theme': T, 'kind': 'monster', 'maxlv': 4}, 1)])
+Mo('I02', '森の巫女', 3, 1400, 1200, OPT + "①：このカードが召喚に成功した場合に発動できる。手札からレベル4以下の「森」モンスター1体を特殊召喚する。",
+   on_ns=[('ss', 'hand', {'theme': T, 'maxlv': 4}, 1)])
+Mo('I06', '森の弓兵', 4, 1800, 1000, OPT + "①：このカードが召喚に成功した場合に発動できる。手札からレベル4以下の「森」モンスター1体を特殊召喚する。",
+   on_ns=[('ss', 'hand', {'theme': T, 'maxlv': 4}, 1)])
+Mo('I07', '森の守り人', 4, 1200, 1900, OPT + "①：このカードが召喚・特殊召喚に成功した場合に発動できる。自分の墓地からレベル4以下の「森」モンスター1体を選んで手札に加える。",
+   on_sum=[('gy_to_hand', {'theme': T, 'kind': 'monster', 'maxlv': 4}, 1)])
+Mo('I03', '森の巨獣', 8, 3000, 2600, EXHEAD + ROOT + "コスト：その「森」モンスター1体をリリースする。\n森の奥で眠る巨大な獣。",
+   extra=True, mori_ex=(1, 0))
+Mo('I04', '森の古木', 7, 1800, 3000, EXHEAD + ROOT + "コスト：その「森」モンスター1体をリリースする。\n千年を生きた大樹。",
+   extra=True, mori_ex=(1, 0))
+Mo('I05', '森の王', 10, 3500, 3500, EXHEAD + "このカード名の②の効果は1ターンに1度しか使用できない。\n" + ROOT
+   + "コスト：その「森」モンスター1体と、自分フィールドのほかの「森」モンスター1体をリリースする。\n"
+   "②：このカードが特殊召喚に成功した場合に発動できる。相手フィールドのモンスター1体を選んで破壊する。",
+   extra=True, mori_ex=(1, 1), on_sum=[('destroy_opp',)])
+_I08 = themes.CARDS['I08']
+CARDS['I08'] = CardDef('I08', _I08.name, _I08.kind, _I08.sub, _I08.lv, _I08.atk, _I08.df,
+                       dict(_I08.eff, actions=[('search', {'theme': T, 'kind': 'monster'}, 1)]))
+TEXT['I08'] = "このカード名のカードは1ターンに1枚しか発動できない。\n①：デッキから「森」モンスター1体を手札に加える。"
+
+
+def _c(cid):
+    return CARDS.get(cid) or themes.CARDS[cid]
+
+
+MAIN = [('I01', 3), ('I02', 3), ('I06', 3), ('I07', 3), ('I08', 3), ('I09', 3), ('I10', 3), ('I11', 3),
+        ('N01', 3), ('N02', 3), ('N03', 2)]
+EXTRA = [('I03', 3), ('I04', 3), ('I05', 2)]
+DECK = ([_c(c) for c, n in MAIN for _ in range(n)] + list(themes.DEF8), [_c(c) for c, n in EXTRA for _ in range(n)])
+assert len(DECK[0]) == 40 and len(DECK[1]) == 8
+
+
+# ---------------------------------------------------------------------- EXの出し方（根を張った森）
+def _mine(g, p):
+    return [m for m in p.mz if m.face_up and m.d.eff.get('theme') == T and not m.d.extra
+            and not m.d.eff.get('token') and not m.d.eff.get('ks')]
+
+
+def options(g, p):
+    """人が選ぶ用：[(EX, [リリースする森])]。同じ名前のEXは1つにまとめる"""
+    out = []
+    if not p.extra or not g.can_ex(p):
+        return out
+    mine = _mine(g, p)
+    roots = [m for m in mine if m.sum_turn < g.turn]
+    seen = set()
+    for ex in p.extra:
+        me = ex.d.eff.get('mori_ex')
+        if not me or ex.d.cid in seen:
+            continue
+        seen.add(ex.d.cid)
+        need_root, need_other = me
+        for r in itertools.combinations(roots, need_root):
+            rest = [m for m in mine if m not in r]
+            for o in itertools.combinations(rest, need_other):
+                out.append((ex, list(r) + list(o)))
+    return out
+
+
+def place(g, p, ex, mats):
+    for m in mats:
+        g.release(m)
+    p.extra.remove(ex)
+    g.ex_place(p, ex)
+    g.use(p.idx, 'mx_' + ex.d.cid)
+
+
+_main_prev = engine.main_step
+
+
+def mori_main(g, p, phase):
+    """CPU：本部 setup1215.py の mori_main と同じ判断"""
+    if p.extra and ext.has_theme(p) and g.can_ex(p):
+        cands = [x for x in p.extra if x.d.eff.get('mori_ex')]
+        for ex in sorted(cands, key=lambda x: -ext._mval(x, p.prm)):
+            need_root, need_other = ex.d.eff['mori_ex']
+            mine = _mine(g, p)
+            roots = [m for m in mine if m.sum_turn < g.turn]
+            if len(roots) < need_root or len(mine) < need_root + need_other:
+                continue
+            r = sorted(roots, key=lambda m: ext._mval(m, p.prm))[:need_root]
+            rest = sorted([m for m in mine if m not in r], key=lambda m: ext._mval(m, p.prm))[:need_other]
+            mats = r + rest
+            cost = sum(ext._mval(m, p.prm) for m in mats)
+            if cost < ext._mval(ex, p.prm) + 1.0 + ext.act_bonus(g, p, ex.d.eff.get('on_ss', []), ex):
+                f = getattr(g, 'E', None)
+                if f:
+                    f(p.idx, f"{'・'.join(m.d.name for m in mats)} をリリースして、EXデッキから {ex.d.name} を特殊召喚", 'ex', ex)
+                place(g, p, ex, mats)
+                return True
+    return _main_prev(g, p, phase)
+
+
+engine.main_step = mori_main

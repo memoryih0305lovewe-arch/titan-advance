@@ -14,6 +14,7 @@ import pool4  # noqa  英雄譚
 import gear  # 歯車 第3版（engine・ext の関数を差し替えるので、下の from import より先に読む）
 import pool3  # noqa  剣豪・忍者
 import keystone  # 要カード（engine・ext の関数を差し替えるので、下の from import より先に読む）
+import mori  # 森（基本セット）：EXの出し方（根を張った森）で engine.main_step を包む
 from engine import Card, GameOver, IX, ITEMS, pref_pos, battle_atk, magatama, mval
 from ext2 import PoolGame as ThemeGame
 from ext import cond_ok, trib_need, lv_fits, match, tval, act_useful, cmp_ex_options
@@ -515,6 +516,10 @@ def human_main_actions(g, p, phase, first_turn):
     for ex, combo in ex_options(g, p):
         acts.append((f"EX：{nm(ex)}（Lv{ex.d.lv}）を {'＋'.join(nm(m) + f'(Lv{m.d.lv})' for m in combo)} で呼び出す",
                      ('ex', ex, combo)))
+    # 森のEX（根を張った森をリリース）
+    for ex, mats in mori.options(g, p):
+        acts.append((f"EX：{nm(ex)}（Lv{ex.d.lv}）を {'＋'.join(nm(m) for m in mats)} をリリースして呼び出す",
+                     ('mori_ex', ex, mats)))
     # 永続魔法を置く
     if can_spell and len(p.st) < 5:
         done = set()
@@ -849,6 +854,10 @@ def human_do(g, p, act):
                 p.opt.add(('rx', m.d.cid))
                 if g.human_trigger(p, ra, m, ('rx', m.d.cid)):
                     g.do_actions(p, ra, m)
+    elif k == 'mori_ex':
+        _, ex, mats = act
+        g.E(p.idx, f"{'・'.join(nm(m) for m in mats)} をリリースして、EXデッキから {nm(ex)} を呼び出す", 'ex', ex)
+        mori.place(g, p, ex, mats)
     elif k == 'cont_place':
         c = act[1]
         p.hand.remove(c)
@@ -1188,6 +1197,7 @@ def load_decks():
         'ninja': ('忍者（要入り・テスト）', NINJA),
         'kengou': ('剣豪（要入り・テスト）', KENGOU),
         'fukutsu': ('不屈（要入り・テスト）', FUKUTSU),
+        'mori': ('森（要入り・テスト）', MORI),
     }
 
 
@@ -1195,6 +1205,8 @@ def load_decks():
 NINJA = keystone.with_ks(poolbase.THEMES['ninja'], 'ninja')
 KENGOU = keystone.with_ks(poolbase.THEMES['kengou'], 'kengou')
 FUKUTSU = keystone.with_ks(poolbase.THEMES['fukutsu'], 'fukutsu')
+# 12-16 基本セット7テーマ（本部、ユーザー「その7つでいい」）のうちアプリになかった森：メイン43＋EX8
+MORI = keystone.with_ks(mori.DECK, 'mori')
 
 MY_DECKS = None
 OPP_DECKS = {
@@ -1204,6 +1216,7 @@ OPP_DECKS = {
     'ninja': ('忍者（要入り・テスト）', NINJA, {}),
     'kengou': ('剣豪（要入り・テスト）', KENGOU, {}),
     'fukutsu': ('不屈（要入り・テスト）', FUKUTSU, {}),
+    'mori': ('森（要入り・テスト）', MORI, {}),
 }
 
 
@@ -1214,6 +1227,8 @@ def opp_deck(okey):
 # ====================================================================== 画面用の状態
 def card_text(d):
     # 同じ番号の別カードがあるので、カードそのものが一致するときだけ使う
+    if mori.CARDS.get(d.cid) is d:
+        return mori.TEXT[d.cid]
     if themes.CARDS.get(d.cid) is d and themes.TEXT.get(d.cid):
         return themes.TEXT[d.cid]
     if poolbase.CARDS.get(d.cid) is d and poolbase.TEXT.get(d.cid):
