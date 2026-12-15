@@ -89,11 +89,10 @@ class PlayGame(ThemeGame):
         e = dict(t=self.turn, who=who, text=text, cls=cls)
         if c is not None:
             e['c'] = c.d.cid    # 画面で札の絵を出すため（裏向きのカードには付けない）
-        # 1つ前の出来事に「その出来事が終わった後の盤面」を付ける
-        j = len(self.ev) - 1
-        if self.snap_from is not None and j >= self.snap_from and 's' not in self.ev[j]:
+        # この出来事を記録した時点の盤面を付ける（CPUの動きを見せるとき、盤面も1手ずつ変えるため）
+        if self.snap_from is not None and len(self.ev) >= self.snap_from:
             try:
-                self.ev[j]['s'] = state(self)
+                e['s'] = state(self)
             except Exception:
                 pass
         self.ev.append(e)
