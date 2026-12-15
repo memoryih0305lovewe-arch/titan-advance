@@ -177,7 +177,8 @@ body.ingame #hdr{display:none}
 #sheet .ttl small{display:block;color:#cfd8ee;font-weight:400;font-size:11.5px}
 #sheet .min{position:absolute;right:6px;top:4px;width:40px;height:30px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);font-size:14px}
 #sheet.small{max-height:none;padding:4px 10px}
-#sheet .bar2{display:flex;gap:8px;justify-content:center;margin-top:8px}
+#sheet .bar2{display:flex;gap:8px;justify-content:center;margin-top:8px;position:sticky;bottom:-10px;z-index:2;margin-bottom:-10px;padding:6px 0 10px;background:linear-gradient(180deg,rgba(8,12,24,0),rgba(8,12,24,.98) 30%)}
+#sheet.small .bar2{position:static;margin:0;padding:0;background:none}
 .yb{flex:1;max-width:260px;min-height:44px;border-radius:6px 14px 6px 14px;border:1.5px solid #c9f24a;background:#05080f;color:#c9f24a !important;font-weight:800;font-size:15px}
 .yb.no{border-color:#9aa4bb;color:#dfe6f5 !important}
 .yb:disabled{opacity:.35}
@@ -211,6 +212,7 @@ body.ingame #hdr{display:none}
 /* 結果・記録（モーダル） */
 #modal .box.dark{background:#0d1528;color:#e8eefc;border:1px solid rgba(95,182,255,.5)}
 #modal .box.dark .cmpt td,#modal .box.dark .cmpt th{border-color:rgba(255,255,255,.2)}
+#modal .box.dark .tb{background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.45);font-weight:700}
 #modal .box.dark .glist button{background:rgba(255,255,255,.06);color:#e8eefc;border-color:rgba(255,255,255,.2)}
 #modal.mid{align-items:center}
 #modal .box.end{text-align:center;background:rgba(5,10,22,.92);color:#fff;border:0;border-radius:14px;max-width:640px}
@@ -250,6 +252,9 @@ body.ingame #hdr{display:none}
 #play .pw{font-size:11px;font-weight:800;color:#ff8f8f;margin-bottom:2px}
 #play .pb.me .pw{color:#9cc3ff}#play .pb.res .pw{color:#ffd76a}
 #play .tx{font-size:15px;font-weight:700;line-height:1.4;color:#fff}
+#play .pb.atk{border-width:3px}
+#play .rs{margin-top:6px;font-size:14px;font-weight:800;line-height:1.4}
+#play .rs .me{color:#9cc3ff}#play .rs .op{color:#ff8f8f}
 #play .ph{font-size:11px;color:#cfd8ee;background:rgba(0,0,0,.5);border-radius:10px;padding:2px 10px}
 #play .pskip{position:absolute;right:8px;top:8px;min-height:32px;border-radius:16px;border:1px solid rgba(255,255,255,.4);background:rgba(10,16,32,.85);padding:0 12px;font-size:11.5px}
 @keyframes pin{from{transform:scale(.92);opacity:.3}to{transform:none;opacity:1}}
@@ -277,6 +282,8 @@ body.ingame #hdr{display:none}
   <select id="firstp"><option value="r">ランダム</option><option value="0">自分が先攻</option><option value="1">自分が後攻</option></select>
   <label>音</label>
   <div class="sndrow" id="sndstart"></div>
+  <label>CPUの動きを見せる速さ</label>
+  <div class="sndrow spdrow"></div>
   <button class="go" id="startbtn" disabled>読み込み中…</button>
   <button class="go" id="resume" hidden style="background:var(--sub)">続きから遊ぶ</button>
   <div id="loading" aria-live="polite">
@@ -588,7 +595,22 @@ function go(){
 // ---- CPUの行動を1つずつ見せる
 function playable(e){return !!e.text&&(e.cls==='turn'||e.who===1||e.cls==='titan'||e.cls==='good'||e.cls==='bad')}
 function stopPlay(){clearTimeout(playT);playQ=[];playTok++;cmpOpen=false;const el=$('#play');if(el)el.hidden=true}
-function startPlay(q){playQ=q;playN=q.filter(x=>x.cmpAt==null).length;playI=0;nextPlay()}
+const SPD={get(){try{return localStorage.getItem('titan-speed')||'slow'}catch(e){return 'slow'}},set(v){try{localStorage.setItem('titan-speed',v)}catch(e){}}};
+const SPDMS={slow:[1500,3200],norm:[1000,1600],tap:[0,0]};
+function spdBtns(){return [['slow','ゆっくり'],['norm','ふつう'],['tap','タップで進む']].map(([k,l])=>`<button class="sndt${SPD.get()===k?' on':''}" data-spd="${k}">${l}</button>`).join('')}
+function refreshSpd(){document.querySelectorAll('.spdrow').forEach(el=>el.innerHTML=spdBtns())}
+refreshSpd();
+// CPUの攻撃は、その結果（破壊など）とまとめて1枚にし、タップするまで止める
+function isRes(e){return e&&e.cmpAt==null&&e.cls!=='battle'&&e.cls!=='turn'&&/破壊/.test(e.text||'')}
+function startPlay(q){
+  const out=[];
+  for(let i=0;i<q.length;i++){
+    const x=q[i];
+    if(x.cls==='battle'&&x.who===1){const y=Object.assign({},x,{res:[]});while(isRes(q[i+1]))y.res.push(q[++i]);out.push(y)}
+    else out.push(x);
+  }
+  playQ=out;playN=out.filter(x=>x.cmpAt==null).length;playI=0;nextPlay();
+}
 function nextPlay(){
   clearTimeout(playT);const el=$('#play');
   const x=playQ.shift();
@@ -598,9 +620,13 @@ function nextPlay(){
   const side=x.cls==='turn'?'res':x.who===1?'op':x.who===0?'me':'res';
   const lab=x.cls==='turn'?'':x.cls==='titan'?(x.who===1?'CPUの点':'あなたの点'):x.who===1?'CPU':x.who===0?'あなた':'';
   const pic=x.c&&TX[x.c]?`<div class="kw pk">${cardFace(fromTX(x.c))}</div>`:'';
-  el.innerHTML=`<div class="pb ${side}${x.cls==='turn'?' turn':''}">${pic}<div class="pt">${lab?`<div class="pw">${lab}</div>`:''}<div class="tx">${esc(x.text)}</div></div></div><div class="ph">${playI} / ${playN}　画面をタップで次へ</div><button class="pskip" id="pskip">最後までとばす</button>`;
+  const hold=!!x.res;
+  const res=hold?`<div class="rs">${x.res.length?x.res.map(r=>`<div class="${r.who===0?'me':'op'}">→ ${r.who===0?'あなたの ':r.who===1&&r.cls==='bad'?'CPUの ':''}${esc(r.text)}</div>`).join(''):''}</div>`:'';
+  el.innerHTML=`<div class="pb ${side}${x.cls==='turn'?' turn':''}${hold?' atk':''}">${pic}<div class="pt">${lab?`<div class="pw">${hold?'CPUの攻撃':lab}</div>`:''}<div class="tx">${esc(x.text)}</div>${res}</div></div><div class="ph">${playI} / ${playN}　画面をタップで次へ</div><button class="pskip" id="pskip">最後までとばす</button>`;
   el.hidden=false;SND.playEv(x);
-  playT=setTimeout(nextPlay,x.cls==='turn'?1000:1600);
+  if(hold&&x.res.some(r=>r.cls==='bad'))setTimeout(()=>SND.play('hit'),450);
+  const [tt,tn]=SPDMS[SPD.get()]||SPDMS.slow;
+  if(!hold&&tn)playT=setTimeout(nextPlay,x.cls==='turn'?tt:tn);
 }
 function skipPlay(){clearTimeout(playT);const cm=playQ.filter(x=>x.cmpAt!=null).pop();playQ=cm?[cm]:[];nextPlay()}
 function cmpCount(){return cur.ev.filter(e=>e.cls==='cmp').length}
@@ -797,7 +823,7 @@ function renderSheet(){
   else if(q.kind==='pick'){
     h+=`<div class="ttl">${esc(q.prompt)}</div>`;
     h+=`<div class="cards">${q.options.map(o=>pickTile(o,pickSel===o.k,o.t)).join('')}</div>`;
-    h+=`<div class="bar2"><button class="yb" id="pickgo" ${pickSel!=null?'':'disabled'}>選択</button></div>`;
+    h+=`<div class="bar2"><button class="yb" id="pickgo" ${pickSel!=null?'':'disabled'}>決定</button></div>`;
   }
   else if(mode&&mode.t==='card'){
     const c=findU(mode.u),os=optsFor(mode.u);
@@ -808,10 +834,12 @@ function renderSheet(){
   else if(mode&&mode.t==='phase'){
     const cur1=cur.state.phase;const ci=PH.indexOf(cur1);
     const ok=new Set();
-    if(q.kind==='main'&&q.phase==1){ok.add('バトル');ok.add('進撃')}
+    const first1=q.kind==='main'&&q.phase==1&&cur.state.turn===1;
+    if(first1){ok.add('エンド')}
+    else if(q.kind==='main'&&q.phase==1){ok.add('バトル');ok.add('進撃')}
     else if(q.kind==='main'){ok.add('エンド')}
     else if(q.kind==='battle'){ok.add('進撃')}
-    h+=`<div class="ttl">移るフェイズを選んでください<small>進む順：メイン1 → バトル → 進撃 → メイン2 → エンド</small></div><div class="phases">`;
+    h+=`<div class="ttl">移るフェイズを選んでください<small>${first1?'先攻1ターン目はバトル・進撃・メイン2がないので、エンドへ進みます':'進む順：メイン1 → バトル → 進撃 → メイン2 → エンド'}</small></div><div class="phases">`;
     h+=PH.map((p,i)=>`${i?'<i></i>':''}<button class="${p===cur1?'now':ok.has(p)?'ok':''}" ${ok.has(p)?`data-ph="${p}"`:'disabled'}>${p}</button>`).join('');
     h+=`</div><div class="bar2"><button class="yb no" data-cancel="1">キャンセル</button></div>`;
   }
@@ -936,6 +964,7 @@ document.addEventListener('click',e=>{
     if(b.id==='startbtn'){newGame();return}
     if(b.id==='resume'){G=loadSaved();seenEv=null;go();return}
     if(b.dataset.snd){SND.set(b.dataset.snd,!SND.get(b.dataset.snd));refreshSnd();return}
+    if(b.dataset.spd){SPD.set(b.dataset.spd);refreshSpd();return}
     if(b.id==='rotok'){document.body.classList.add('nohint');return}
     if(!cur&&!$('#start').hidden)return;
     if(b.id==='undo'){closeModal();undo();return}
@@ -948,7 +977,7 @@ document.addEventListener('click',e=>{
     if(b.id==='cmpgo'){closeModal();return}
     if(b.id==='bLog'){showLog();return}
     if(b.id==='bHelp'){showHelp();return}
-    if(b.id==='bSnd'){showModal(`<button class="tb close" id="mclose">閉じる</button><h3>音</h3><div class="st">タップで切り替えます。iPhone のマナーモード中は鳴りません。</div><div class="sndrow">${sndBtns()}</div>`);return}
+    if(b.id==='bSnd'){showModal(`<button class="tb close" id="mclose">閉じる</button><h3>音</h3><div class="st">タップで切り替えます。iPhone のマナーモード中は鳴りません。</div><div class="sndrow">${sndBtns()}</div><h3 style="margin-top:12px">CPUの動きを見せる速さ</h3><div class="st">攻撃とその結果は、どの速さでもタップするまで止まります。</div><div class="sndrow spdrow">${spdBtns()}</div>`);return}
     if(b.id==='bAll'){if(freeTurn()){mode={t:'all'};hideDetail()}else sheetMin=false;render();return}
     if(b.id==='phase'){if(freeTurn()){mode={t:'phase'};selU=null;hideDetail();render()}return}
     if(b.id==='dclose'){selU=null;hideDetail();if(mode&&mode.t==='card')mode=null;render();return}
