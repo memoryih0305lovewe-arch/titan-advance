@@ -280,9 +280,9 @@ body.ingame #hdr{display:none}
   <div id="devbadge" class="devonly">開発モード：対戦中の「記録」と結果の画面に「報告用にコピー」が出ます</div>
   <div class="note">シミュレーターと同じルール処理を、このページの中で動かしています。</div>
   <label for="mydeck">自分のデッキ</label>
-  <select id="mydeck"><option value="seiza">星座（ストラクチャー：メイン46＋EX11）</option><option value="eiyuu">英雄譚（カードプールのテーマ：メイン40）</option><option value="haguruma2">歯車（第3版・テスト：メイン40）</option></select>
+  <select id="mydeck"><option value="seiza">星座（ストラクチャー：メイン46＋EX11）</option><option value="eiyuu">英雄譚（カードプールのテーマ：メイン40）</option><option value="haguruma2">歯車（第3版・テスト：メイン40）</option><option value="ninja">忍者（要入り・テスト：メイン43）</option><option value="kengou">剣豪（要入り・テスト：メイン43）</option><option value="fukutsu">不屈（要入り・テスト：メイン43）</option></select>
   <label for="opp">相手（CPU）のデッキ</label>
-  <select id="opp"><option value="first">ファースト</option><option value="ninigi">ニニギ（v0.7）</option><option value="haguruma2">歯車（第3版・テスト）</option></select>
+  <select id="opp"><option value="first">ファースト</option><option value="ninigi">ニニギ（v0.7）</option><option value="haguruma2">歯車（第3版・テスト）</option><option value="ninja">忍者（要入り・テスト）</option><option value="kengou">剣豪（要入り・テスト）</option><option value="fukutsu">不屈（要入り・テスト）</option></select>
   <label for="firstp">先攻・後攻</label>
   <select id="firstp"><option value="r">ランダム</option><option value="0">自分が先攻</option><option value="1">自分が後攻</option></select>
   <label>音</label>
@@ -483,7 +483,7 @@ refreshSnd();
 
 // ---------------------------------------------------------------- 読み込み（段階・進み具合・エラーを画面に出す）
 const LD={step:-1,last:Date.now(),t0:Date.now(),done:false,failed:false,errs:[]};
-const PY_FILES=['cards','engine','ext','themes','seiza_sd','ext2','poolbase','pool4','gear','play'];
+const PY_FILES=['cards','engine','ext','themes','seiza_sd','ext2','poolbase','pool4','pool3','gear','keystone','play'];
 function ldStep(i,msg){
   LD.step=i;LD.last=Date.now();
   document.querySelectorAll('#ldsteps li').forEach((li,k)=>{li.className=k<i?'done':k===i?'now':''});
@@ -919,7 +919,7 @@ function showEnd(){
   showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>${devBtn()}`,'end',true);
 }
 // ---- 開発モード（報告用にコピー）
-const APPVER='2026-12-15d';
+const APPVER='2026-12-15e';
 const DEV={get(){try{return localStorage.getItem('titan-dev')==='1'}catch(e){return false}},set(v){try{localStorage.setItem('titan-dev',v?'1':'0')}catch(e){}}};
 {const m=location.search.match(/[?&]dev=([01])/);if(m)DEV.set(m[1]==='1')}
 function refreshDev(){document.body.classList.toggle('dev',DEV.get())}

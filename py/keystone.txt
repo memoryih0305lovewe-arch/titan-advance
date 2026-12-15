@@ -1,0 +1,298 @@
+# -*- coding: utf-8 -*-
+"""要（かなめ）カード：剣豪の老師（YK11）・忍者の影頭（YK15）・不屈の軍旗持ち（YK17）
+
+カードの文は本部 keystone/要カード案.md（12-15、名前は本部でユーザーが「その名前でいい」と決めたもの）。
+処理は本部 keystone/sim/ks.py と ks_cards.py を対戦ページ用に移したもの。
+  ・比較に参加できない（参加宣言できる項目がない）
+  ・同じ名前は自分フィールドに表側で1体まで
+  ・仲間がいれば手札から特殊召喚／出た時に1ドロー
+  ・自分の場にこのカード以外の同じテーマのモンスターがいれば、攻撃対象にされない
+  ・破壊される代わりに払う（身代わり）
+  ・メインフェイズの起動効果（ks_main）、場の仲間を強くする（ks_buff）
+"""
+import engine
+import ext
+import ext2
+from cards import CardDef
+from engine import pref_pos
+from ext import match, tval
+
+HEAD = "このカードは比較に参加できない。\nこのカード名のカードは自分フィールドに1体しか表側表示で存在できない。\n"
+CARDS, TEXT = {}, {}
+EQUIPS = ['KG11', 'KG12', 'KG13', 'KG14']     # この対戦ページにある装備魔法（剣豪）
+
+
+def K(cid, name, th, lv, atk, df, text, **eff):
+    eff['ks'] = True
+    eff['theme'] = th
+    eff['ss_hand'] = {'theme_field': 1}
+    eff['on_sum'] = [('draw', 1)]
+    d = CardDef(cid, name, 'monster', 'effect', lv, atk, df, eff)
+    CARDS[cid] = d
+    TEXT[cid] = HEAD + text
+    return d
+
+
+YK11 = K('YK11', '剣豪の老師', 'kengou', 4, 600, 1900,
+         "このカード名の①の方法による特殊召喚は1ターンに1度しかできず、②③の効果はそれぞれ1ターンに1度しか使用できない。\n"
+         "①：自分フィールドに「剣豪」モンスターが存在する場合、このカードは手札から特殊召喚できる。\n"
+         "②：このカードが召喚・特殊召喚に成功した場合に発動できる。自分はデッキから1枚ドローする。\n"
+         "③：自分の凱旋ゾーンのモンスター1体を除外して発動できる。自分の墓地の装備魔法カード1枚を選んで手札に加える。\n"
+         "④：自分フィールドにこのカード以外の「剣豪」モンスターが存在する限り、相手はこのカードを攻撃対象に選択できない。\n"
+         "⑤：フィールドのこのカードが効果で破壊される場合、代わりに自分の墓地の装備魔法カード1枚を除外できる。",
+         ks_main=[dict(cost=1, acts=[('gy_to_hand', {'cid': EQUIPS}, 1)])],
+         ks_sub=dict(when='effect', cost='gy', filt={'cid': EQUIPS}))
+YK15 = K('YK15', '忍者の影頭', 'ninja', 4, 500, 1800,
+         "このカード名の①の方法による特殊召喚は1ターンに1度しかできず、②③の効果はそれぞれ1ターンに1度しか使用できない。\n"
+         "①：自分フィールドに「忍者」モンスターが存在する場合、このカードは手札から特殊召喚できる。\n"
+         "②：このカードが召喚・特殊召喚に成功した場合に発動できる。自分はデッキから1枚ドローする。\n"
+         "③：自分の凱旋ゾーンのモンスターが1体以上存在する場合に発動できる。デッキから「忍者」モンスター1体を手札に加える。\n"
+         "④：自分フィールドにこのカード以外の「忍者」モンスターが存在する限り、相手はこのカードを攻撃対象に選択できない。\n"
+         "⑤：フィールドのこのカードが戦闘で破壊される場合、代わりに手札の「忍者」カード1枚を墓地へ送る事ができる。",
+         ks_main=[dict(tri_min=1, acts=[('search', {'theme': 'ninja', 'kind': 'monster'}, 1)])],
+         ks_sub=dict(when='battle', cost='hand', filt={'theme': 'ninja'}))
+YK17 = K('YK17', '不屈の軍旗持ち', 'fukutsu', 4, 0, 2000,
+         "このカード名の①の方法による特殊召喚は1ターンに1度しかできず、②の効果は1ターンに1度しか使用できない。\n"
+         "①：自分フィールドに「不屈」モンスターが存在する場合、このカードは手札から特殊召喚できる。\n"
+         "②：このカードが召喚・特殊召喚に成功した場合に発動できる。自分はデッキから1枚ドローする。\n"
+         "③：自分の凱旋ゾーンのモンスターの数が相手より少ない場合、自分フィールドの「不屈」モンスターの攻撃力・守備力は500アップする。\n"
+         "④：自分フィールドにこのカード以外の「不屈」モンスターが存在する限り、相手はこのカードを攻撃対象に選択できない。\n"
+         "⑤：フィールドのこのカードが戦闘・効果で破壊される場合、代わりに自分の凱旋ゾーンのモンスター1体を除外できる。",
+         ks_buff=[dict(items=('ATK', 'DEF'), amt=500, behind=True)],
+         ks_sub=dict(when='any', cost='tri', filt=None))
+DISP = {cid: '効果モンスター（要）' for cid in CARDS}
+BY_THEME = {'kengou': YK11, 'ninja': YK15, 'fukutsu': YK17}
+
+
+def with_ks(deck, th, n=3):
+    main, ex = deck
+    return (list(main) + [BY_THEME[th]] * n, list(ex))
+
+
+# ---------------------------------------------------------------------- 調べる
+def is_ks(c):
+    return bool(c.d.eff.get('ks'))
+
+
+def ks_on(g, p, th=None):
+    return [m for m in p.faceup_monsters() if is_ks(m) and m.neg_turn != g.turn
+            and (th is None or m.d.eff.get('theme') == th)]
+
+
+def dup(p, c):
+    """同じ名前の要がすでに自分フィールドに表側でいる（このカードは出せない）"""
+    return is_ks(c) and any(m is not c and m.face_up and m.d.cid == c.d.cid for m in p.monsters())
+
+
+def shielded(o, m):
+    return is_ks(m) and m.face_up and any(x is not m and x.d.eff.get('theme') == m.d.eff.get('theme') for x in o.monsters())
+
+
+def targets(g, o):
+    """攻撃対象にできる相手モンスター"""
+    return [m for m in o.monsters() if not shielded(o, m)]
+
+
+# ---------------------------------------------------------------- 比較に参加できない
+_li_prev = engine.Game.legal_items
+
+
+def _legal_items(self, m):
+    if is_ks(m):
+        return ()
+    return _li_prev(self, m)
+
+
+engine.Game.legal_items = _legal_items
+
+# ---------------------------------------------------------------- 仲間を強くする（軍旗持ち）
+_iv_prev = ext2.PoolGame.item_value
+
+
+def _item_value(self, m, item):
+    v = _iv_prev(self, m, item)
+    p, o = self.P[m.owner], self.P[1 - m.owner]
+    th = m.d.eff.get('theme')
+    if not th or is_ks(m) or m not in p.monsters():
+        return v
+    tri = len(p.triumph)
+    add = 0
+    for s in ks_on(self, p, th):
+        for b in s.d.eff.get('ks_buff', []):
+            if item not in b['items']:
+                continue
+            if tri < b.get('tri_min', 0):
+                continue
+            if b.get('behind') and not tri < len(o.triumph):
+                continue
+            add += b.get('lv', 0) if item == 'LV' else b.get('amt', 0)
+    return max(0, v + add)
+
+
+ext2.PoolGame.item_value = _item_value
+
+# ---------------------------------------------------------------- 同じ名前は1体まで
+_sum_prev = engine.Game.summon
+
+
+def _summon(self, p, c, how, pos='ATK', src=None, ez=False):
+    if dup(p, c):
+        return      # 出せない（CPUの選び方の取りこぼし用。人の選択肢にはもともと出さない）
+    return _sum_prev(self, p, c, how, pos, src, ez)
+
+
+engine.Game.summon = _summon
+
+
+# ---------------------------------------------------------------- 身代わり
+def sub_plan(g, c, by_cmp):
+    """破壊される代わりに払えるなら (払うカード, 置き場の名前) を返す"""
+    p = g.P[c.owner]
+    e = c.d.eff.get('ks_sub')
+    if not e or by_cmp or c not in p.monsters() or not c.face_up or ('kssub', c.d.cid) in p.opt \
+            or c.neg_turn == g.turn:
+        return None
+    inb = getattr(g, 'in_battle', False)
+    w = e['when']
+    if not (w == 'any' or (w == 'battle' and inb) or (w == 'effect' and not inb)):
+        return None
+    cost = e['cost']
+    f = dict(e.get('filt') or {'theme': c.d.eff.get('theme')})
+    if cost == 'tri':
+        return (p.triumph[0], 'tri') if p.triumph else None
+    if cost == 'gy':
+        cand = [x for x in p.gy if match(x, f) and x is not c]
+        return (min(cand, key=lambda y: tval(g, p, y)), 'gy') if cand else None
+    if cost == 'hand':
+        cand = [x for x in p.hand if match(x, f)]
+        return (min(cand, key=lambda y: tval(g, p, y)), 'hand') if cand else None
+    return None
+
+
+def pay_sub(g, c, plan):
+    p = g.P[c.owner]
+    x, where = plan
+    p.opt.add(('kssub', c.d.cid))
+    if where == 'tri':
+        p.triumph.remove(x)
+        p.ban.append(x)
+    elif where == 'gy':
+        p.gy.remove(x)
+        p.ban.append(x)
+    elif where == 'hand':
+        p.hand.remove(x)
+        p.gy.append(x)
+
+
+SUB_JA = {'tri': '凱旋ゾーンの{x}を除外', 'gy': '墓地の{x}を除外', 'hand': '手札の{x}を墓地へ送る'}
+
+
+# ---------------------------------------------------------------- 起動効果（メインフェイズ）
+def main_entry(g, p, s, useful):
+    """使える起動効果の段（なければ None）。useful は「何かが起きるか」を確かめる関数"""
+    ents = s.d.eff.get('ks_main')
+    if not ents or ('ksm', s.d.cid) in p.opt:
+        return None
+    for en in ents:
+        need = max(en.get('tri_min', 0), en.get('cost', 0))
+        if len(p.triumph) < need:
+            continue
+        if not useful(g, p, en['acts'][0], s):
+            continue
+        return en
+    return None
+
+
+def use_main(g, p, s, en):
+    """起動効果のコストを払う。払ったカードを返す"""
+    p.opt.add(('ksm', s.d.cid))
+    paid = []
+    for _ in range(en.get('cost', 0)):
+        x = p.triumph.pop(0)
+        p.ban.append(x)
+        paid.append(x)
+    return paid
+
+
+def _E(g, p, text, cls='', c=None):
+    f = getattr(g, 'E', None)
+    if f:
+        f(p.idx, text, cls, c)
+
+
+def ks_step(g, p, phase):
+    """CPU：要の動きを通常のメインより先に試す（本部 ks.py の ks_step と同じ順）"""
+    if phase == 1:
+        for s in ks_on(g, p):
+            en = main_entry(g, p, s, ext.act_useful)
+            if en is None:
+                continue
+            paid = use_main(g, p, s, en)
+            _E(g, p, f"{s.d.name} の効果を発動" + (f"（凱旋ゾーンの{'・'.join(x.d.name for x in paid)}を除外）" if paid else ''), 'spell', s)
+            g.do_actions(p, en['acts'], s)
+            return True
+    if g.free_mz(p) > 0 and not any(is_ks(m) for m in p.monsters()):
+        hs = [c for c in p.hand if is_ks(c)]
+        if hs:
+            c = hs[0]
+            ssh = c.d.eff.get('ss_hand')
+            if ssh and ('ssh', c.d.cid) not in p.opt and ext.cond_ok(g, p, c, ssh):
+                p.opt.add(('ssh', c.d.cid))
+                g.summon(p, c, 'special', pref_pos(c), p.hand)
+                return True
+            if phase == 2 and not p.ns_used and c.d.lv <= 4:
+                p.ns_used = True
+                g.summon(p, c, 'normal', pref_pos(c), p.hand)
+                return True
+    return False
+
+
+_main_prev = engine.main_step
+
+
+def _main_step(g, p, phase):
+    if ks_step(g, p, phase):
+        return True
+    # 同じ名前の要がもう場にいるときは、手札のその要を出す候補から外す
+    hid = [(i, c) for i, c in enumerate(p.hand) if dup(p, c)]
+    for i, c in reversed(hid):
+        del p.hand[i]
+    try:
+        return _main_prev(g, p, phase)
+    finally:
+        for i, c in hid:
+            p.hand.insert(min(i, len(p.hand)), c)
+
+
+engine.main_step = _main_step
+
+# ---------------------------------------------------------------- アドバンス召喚のリリースに要を使わない（CPU）
+_pick_prev = ext.pick_tributes
+
+
+def _pick_tributes(g, p, c, need, theme_only):
+    ks = [m for m in p.mz if is_ks(m)]
+    for m in ks:
+        p.mz.remove(m)
+    try:
+        return _pick_prev(g, p, c, need, theme_only)
+    finally:
+        p.mz.extend(ks)
+
+
+ext.pick_tributes = _pick_tributes
+
+# ---------------------------------------------------------------- CPUの見積もり：要は守備力が高いが比較に出ないので低く見る
+_mv_prev = engine.mval
+
+
+def _mval(c, prm=None):
+    d = c.d if hasattr(c, 'd') else c
+    if d.eff.get('ks'):
+        return 0.3
+    return _mv_prev(c, prm)
+
+
+engine.mval = _mval
+ext._mval = _mval
+ext2._mval = _mval

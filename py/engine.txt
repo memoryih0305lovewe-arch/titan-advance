@@ -659,7 +659,7 @@ class Game:
                 if ITEMS2:
                     jitems = jitems[:1]
                 for it in jitems:
-                    if w == 'hand_join' and it in mine:
+                    if it in mine:     # 書き方第2版（12-15）：自分がその項目に参加宣言していない場合だけ
                         continue
                     if it in block and any(i2 == it for c2, i2 in self.parts_of(p.idx)):
                         continue

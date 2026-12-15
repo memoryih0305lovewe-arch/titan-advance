@@ -23,6 +23,7 @@ ext.py（テーマ候補10個の拡張）の上に、新しいテーマの仕組
   win 'ninja'                       自分の進撃で、参加している同じテーマ1体と手札のこのカードを入れ替える（忍者）
   aura scope 'support'              参加していないときだけ、ほかの同じテーマを強くする（楽団）
   lb: (items, amt, n)               相手のタイタンが nマス以上のとき数値が上がる（不屈）／cond 'opp_titan_min'
+  lvboost: k                        攻撃力・守備力がレベル×k アップ（不屈 12-15）
   cond 'triumph_min'                自分の凱旋したモンスターの数（英雄譚）
   hand_bonus: (items, amt, lv, maxhand)   手札が maxhand 枚以下のとき数値が上がる（道化）
   strig: True / strig_actions: [...]  相手の進撃で自分が項目に負けたとき、手札から出る・発動する（砦）
@@ -75,6 +76,9 @@ class PoolGame(ThemeGame):
             hb = e.get('hand_bonus')
             if hb and item in hb[0] and len(p.hand) <= hb[3]:
                 add += lvamt(item, hb[1], hb[2])
+            lvb = e.get('lvboost')       # 攻撃力・守備力がレベル×lvb アップ（不屈 12-15）
+            if lvb and item in ('ATK', 'DEF') and m in p.monsters():
+                add += lvb * self.item_value(m, 'LV')
         # 支援（参加していないときだけ）と、凱旋の数・宝石の数で上がるオーラ
         th = e.get('theme')
         if th and m in p.monsters():
@@ -154,7 +158,9 @@ class PoolGame(ThemeGame):
             for c, it in self.parts_of(p.idx):
                 if c.d.eff.get('theme') != th or c.d.extra or c.d.eff.get('token'):
                     continue
-                acts.append((card, [(c.uid, 'remove', 'ninja'), (card.uid, 'join', it, card)]))
+                # 12-15 本部のカード文：攻撃表示なら攻撃力、守備表示なら守備力の項目に参加（戻した忍者と違う項目でもよい）
+                for it2 in ('ATK', 'DEF'):
+                    acts.append((card, [(c.uid, 'remove', 'ninja'), (card.uid, 'join', it2, card)]))
         return acts
 
     def apply_window(self, p, card, patches):

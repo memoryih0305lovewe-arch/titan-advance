@@ -12,6 +12,8 @@ import themes
 import poolbase
 import pool4  # noqa  英雄譚
 import gear  # 歯車 第3版（engine・ext の関数を差し替えるので、下の from import より先に読む）
+import pool3  # noqa  剣豪・忍者
+import keystone  # 要カード（engine・ext の関数を差し替えるので、下の from import より先に読む）
 from engine import Card, GameOver, IX, ITEMS, pref_pos, battle_atk, magatama, mval
 from ext2 import PoolGame as ThemeGame
 from ext import cond_ok, trib_need, lv_fits, match, tval, act_useful, cmp_ex_options
@@ -153,6 +155,19 @@ class PlayGame(ThemeGame):
 
     # ---------------------------------------------------------- 召喚・破壊などの記録
     def destroy(self, c, by_cmp=False):
+        plan = keystone.sub_plan(self, c, by_cmp)
+        if plan is not None:
+            x, wh = plan
+            what = keystone.SUB_JA[wh].format(x=nm(x))
+            ok = True
+            if c.owner == HUMAN:
+                ch = ask('confirm', f"{nm(c)}が破壊されます。代わりに{what}しますか？", [('y', '代わりに払う'), ('n', '破壊される')],
+                         u=c.uid, c=c.d.cid, src=nm(c))
+                ok = (ch == 'y')
+            if ok:
+                keystone.pay_sub(self, c, plan)
+                self.E(c.owner, f"{nm(c)} は破壊されず、代わりに{what}した", 'good', c)
+                return None
         where = '比較の敗北で' if by_cmp else ''
         self.E(c.owner, f"{nm(c)} が{where}破壊された", 'bad', c)
         prev = self._pend
@@ -180,7 +195,7 @@ class PlayGame(ThemeGame):
     def do_action(self, p, a, src):
         k = a[0]
         o = self.P[1 - p.idx]
-        if p.idx == HUMAN and k in ('search', 'ss', 'gy_to_hand', 'destroy_opp', 'discard_draw', 'cmp_ex'):
+        if p.idx == HUMAN and k in ('search', 'ss', 'gy_to_hand', 'destroy_opp', 'discard_draw', 'cmp_ex', 'equip'):
             return self.human_action(p, a, src)
         before = (len(p.hand), list(p.hand))
         ThemeGame.do_action(self, p, a, src)
@@ -247,7 +262,8 @@ class PlayGame(ThemeGame):
                 if self.free_mz(p) == 0:
                     return
                 pools = {'hand': [p.hand], 'deck': [p.deck], 'gy': [p.gy], 'hand_gy': [p.hand, p.gy]}[where]
-                cand = [(x, pl) for pl in pools for x in pl if x.d.kind == 'monster' and match(x, f, src) and x is not src]
+                cand = [(x, pl) for pl in pools for x in pl if x.d.kind == 'monster' and match(x, f, src) and x is not src
+                        and not keystone.dup(p, x)]
                 if not cand:
                     return
                 cand.sort(key=lambda t: -engine.mval(t[0], p.prm))
@@ -277,6 +293,24 @@ class PlayGame(ThemeGame):
                 p.gy.remove(x)
                 p.hand.append(x)
                 self.E(p.idx, f"{nm(x)} を墓地から手札に加えた")
+        elif k == 'equip':
+            _, items, amt, lv = a
+            th = src.d.eff.get('theme')
+            tg = [m for m in p.faceup_monsters() if m.d.eff.get('theme') == th and not m.d.eff.get('token')]
+            if not tg:
+                return
+            if len(tg) == 1:
+                x = tg[0]
+            else:
+                ch = ask('pick', f"{sn}：装備するモンスターを選んでください",
+                         [(str(i), f"{nm(m)}（{'攻撃' if m.pos == 'ATK' else '守備'}表示 攻{self.item_value(m, 'ATK')}／守{self.item_value(m, 'DEF')}）", m.uid, m.d.cid)
+                          for i, m in enumerate(tg)], src=sn)
+                x = tg[int(ch)]
+            x.gb = getattr(x, 'gb', None) or {}
+            for it in items:
+                x.gb[it] = x.gb.get(it, 0) + ext2.lvamt(it, amt, lv)
+            self.use(p.idx, 'equip')
+            self.E(p.idx, f"{sn} を {nm(x)} に装備", '', x)
         elif k == 'destroy_opp':
             tg = [(m,) for m in o.monsters() if not self.protected(m)]
             if tg:
@@ -514,7 +548,8 @@ def human_main_actions(g, p, phase, first_turn):
         done = set()
         for c in p.hand:
             e = c.d.eff
-            if c.d.kind != 'monster' or 'ss_hand' not in e or ('ssh', c.d.cid) in p.opt or c.d.cid in done:
+            if c.d.kind != 'monster' or 'ss_hand' not in e or ('ssh', c.d.cid) in p.opt or c.d.cid in done \
+                    or keystone.dup(p, c):
                 continue
             if not cond_ok(g, p, c, e['ss_hand']):
                 continue
@@ -531,6 +566,12 @@ def human_main_actions(g, p, phase, first_turn):
                 continue
             done.add(c.d.cid)
             acts.append((f"特殊召喚：墓地の {nm(c)}", ('ssg', c)))
+    # 要カードの起動効果
+    for s in keystone.ks_on(g, p):
+        en = keystone.main_entry(g, p, s, possible)
+        if en is not None:
+            acts.append((f"効果：{nm(s)} の効果を使う" + ('（凱旋ゾーンのモンスター1体を除外）' if en.get('cost') else ''),
+                         ('ks_main', s, en)))
     # 歯車（第3版）
     acts += gear_actions(g, p, can_spell)
     # 通常召喚・アドバンス召喚
@@ -538,7 +579,8 @@ def human_main_actions(g, p, phase, first_turn):
         done = set()
         for c in p.hand:
             d = c.d
-            if d.kind != 'monster' or d.extra or d.eff.get('win') == 'hand_join' or d.eff.get('ss_only') or d.cid in done:
+            if d.kind != 'monster' or d.extra or d.eff.get('win') == 'hand_join' or d.eff.get('ss_only') or d.cid in done \
+                    or keystone.dup(p, c):
                 continue
             done.add(d.cid)
             need, theme_only = trib_need(g, p, c)
@@ -787,7 +829,7 @@ def possible(g, p, a, src):
     if k in ('mill', 'look_pick'):
         return len(p.deck) >= 1
     return act_useful(g, p, a, src) if k in ('ss', 'search', 'gy_to_hand', 'token', 'gy_to_deck_draw',
-                                               'deck_to_gy', 'extra_ns') else True
+                                               'deck_to_gy', 'extra_ns', 'equip') else True
 
 
 def human_do(g, p, act):
@@ -826,6 +868,11 @@ def human_do(g, p, act):
         p.gy.append(c)
         g.E(p.idx, f"魔法 {nm(c)} を発動", 'spell', c)
         g.do_actions(p, c.d.eff['actions'], c)
+    elif k == 'ks_main':
+        _, s, en = act
+        paid = keystone.use_main(g, p, s, en)
+        g.E(p.idx, f"{nm(s)} の効果を使った" + (f"（凱旋ゾーンの{'・'.join(nm(x) for x in paid)}を除外）" if paid else ''), 'spell', s)
+        g.do_actions(p, en['acts'], s)
     elif k == 'ssh':
         c = act[1]
         e = c.d.eff
@@ -946,7 +993,7 @@ def battle_hook(g, p):
         opts = [('end', 'バトルを終える（攻撃しない）')]
         acts = []
         for a in attackers:
-            for t in o.monsters():
+            for t in keystone.targets(g, o):
                 tv = f"攻{battle_atk(t)}" if (t.pos == 'ATK' and t.face_up) else (f"守{t.d.df}" if t.face_up else '裏側守備')
                 acts.append((a, t))
                 opts.append((str(len(acts) - 1), f"{nm(a)}（攻{battle_atk(a)}）で {nm(t) if t.face_up else '裏側のモンスター'}（{tv}）を攻撃", a.uid, a.d.cid, t.uid))
@@ -963,6 +1010,14 @@ def battle_hook(g, p):
 
 
 def resolve_attack(g, p, a, t):
+    g.in_battle = True      # 要カードの「戦闘で破壊される場合」の判定用
+    try:
+        return _resolve_attack(g, p, a, t)
+    finally:
+        g.in_battle = False
+
+
+def _resolve_attack(g, p, a, t):
     """engine.ai_battle の1回の攻撃の処理をそのまま切り出したもの"""
     o = g.P[1 - p.idx]
     turn = g.turn
@@ -1027,7 +1082,7 @@ def cpu_battle(g, p):
         if a not in p.monsters():
             continue
         best, bestg = None, 0.0
-        for t in o.monsters():
+        for t in keystone.targets(g, o):
             av = battle_atk(a)
             if t.pos == 'ATK' and t.face_up:
                 tv = battle_atk(t)
@@ -1130,14 +1185,25 @@ def load_decks():
         'seiza': ('星座（ストラクチャー）', seiza_sd.DECK),
         'eiyuu': ('英雄譚', poolbase.THEMES['eiyuu']),
         'haguruma2': ('歯車（第3版・テスト）', gear.DECK),
+        'ninja': ('忍者（要入り・テスト）', NINJA),
+        'kengou': ('剣豪（要入り・テスト）', KENGOU),
+        'fukutsu': ('不屈（要入り・テスト）', FUKUTSU),
     }
 
+
+# 12-15 本部の総当たりで40〜60%から外れた3テーマ（keystone/sync_1215/結果.md）：テーマ32枚＋共通の守り8枚＋要カード3枚＝43枚
+NINJA = keystone.with_ks(poolbase.THEMES['ninja'], 'ninja')
+KENGOU = keystone.with_ks(poolbase.THEMES['kengou'], 'kengou')
+FUKUTSU = keystone.with_ks(poolbase.THEMES['fukutsu'], 'fukutsu')
 
 MY_DECKS = None
 OPP_DECKS = {
     'first': ('ファースト', 'first_set2', {'ff_wide': True}),
     'ninigi': ('ニニギ（v0.7）', 'v07', {}),
     'haguruma2': ('歯車（第3版・テスト）', gear.DECK, {}),
+    'ninja': ('忍者（要入り・テスト）', NINJA, {}),
+    'kengou': ('剣豪（要入り・テスト）', KENGOU, {}),
+    'fukutsu': ('不屈（要入り・テスト）', FUKUTSU, {}),
 }
 
 
@@ -1154,13 +1220,15 @@ def card_text(d):
         return poolbase.TEXT[d.cid]
     if gear.C.get(d.cid) is d:
         return gear.TEXT[d.cid]
+    if keystone.CARDS.get(d.cid) is d:
+        return keystone.TEXT[d.cid]
     return OTHER_TEXT.get(d.cid, '（このカードの効果文はまだ用意していません。シミュの処理だけがあります）')
 
 
 OTHER_TEXT = {
     # ---- 守りの札（星座・英雄譚・ファーストに入っているもの。シミュでの処理を文にしたもの）
-    'D01': "①：相手の進撃フェイズに、両者の参加宣言の後で発動できる。このカードは効果モンスター（星4・攻1000・守2000）となり、守備表示で自分のモンスターゾーンに置かれ、守備力の項目に参加する。",
-    'D04': "①：相手の進撃フェイズに、両者の参加宣言の後で発動できる。このカードは効果モンスター（星4・攻2000・守1000）となり、攻撃表示で自分のモンスターゾーンに置かれ、攻撃力の項目に参加する。",
+    'D01': "①：相手の進撃フェイズに、両者の参加宣言の後で、自分が守備力の項目に参加宣言していない場合に発動できる。このカードは効果モンスター（星4・攻1000・守2000）となり、守備表示で自分のモンスターゾーンに置かれ、守備力の項目に参加する。",
+    'D04': "①：相手の進撃フェイズに、両者の参加宣言の後で、自分が攻撃力の項目に参加宣言していない場合に発動できる。このカードは効果モンスター（星4・攻2000・守1000）となり、攻撃表示で自分のモンスターゾーンに置かれ、攻撃力の項目に参加する。",
     'D02': "このカードは通常召喚できない。\nこのカード名の効果は1ターンに1度しか使用できない。\n①：自分・相手の進撃フェイズに、両者の参加宣言の後で、自分が守備力の項目に参加宣言していない場合に発動できる。手札のこのカードを守備表示で特殊召喚し、守備力の項目に参加させる。",
     # ---- ファースト（ファースト_カードリスト.md の文。違うところは〔〕に書いた）
     'F11': "このカード名の①の効果は1ターンに1度しか使用できない。\n①：このカードが召喚に成功した場合に発動できる。デッキから「ファースト・ステップガール」以外の「ファースト」モンスター1体を召喚条件を無視して特殊召喚する。この効果で特殊召喚したモンスターの効果はターン終了時まで無効化される。",
