@@ -962,9 +962,9 @@ async function devCopy(){
   const t=reportText();
   let ok=false;
   try{await navigator.clipboard.writeText(t);ok=true}catch(e){}
-  const b=$('#devcopy');
-  if(ok){if(b){b.textContent='コピーしました。チャットに貼ってください';setTimeout(()=>{if(b)b.textContent='報告用にコピー（開発用）'},2500)}}
-  else{showModal(`<button class="tb close" id="mclose">閉じる</button><h3>報告用の記録</h3><div class="st">自動でコピーできませんでした。下の文を長押しで全部選んでコピーしてください。</div><textarea id="devta" readonly>${esc(t)}</textarea>`,'dark');const ta=$('#devta');if(ta){ta.focus();ta.select()}}
+  const msg=ok?'コピーしました。チャットに貼ってください。うまく貼れないときは、下の文を長押しで全部選んでコピーしてください。':'自動でコピーできませんでした。下の文を長押しで全部選んでコピーしてください。';
+  showModal(`<button class="tb close" id="mclose">閉じる</button><h3>報告用の記録</h3><div class="st">${msg}</div><textarea id="devta" readonly>${esc(t)}</textarea>`,'dark');
+  if(!ok){const ta=$('#devta');if(ta){ta.focus();ta.select()}}
 }
 function showLog(){
   const ev=cur.ev.slice(-200).reverse();
