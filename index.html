@@ -146,6 +146,11 @@ body.ingame #hdr{display:none}
 .k .n{flex:0 1 auto;min-height:0;font-weight:800;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
 .k .st{font-weight:800;font-size:.92em;background:rgba(255,255,255,.55);border-radius:3px;padding:0 2px;white-space:nowrap;overflow:hidden}
 .k .st.up{color:#0a6b2a}.k .st.dn{color:#a01818}
+.k.art{background:linear-gradient(180deg,rgba(0,0,0,.55) 0,rgba(0,0,0,0) 30%,rgba(0,0,0,0) 45%,rgba(0,0,0,.78) 100%),var(--art) center/cover no-repeat,#2a1d0c;color:#fff;text-shadow:0 1px 2px #000,0 0 3px #000}
+.k.art .lv{color:#ffd76a}
+.k.art .st{background:rgba(0,0,0,.55);color:#fff}
+.k.art .st.up{color:#7dff9e}.k.art .st.dn{color:#ff8a8a}
+#detail .dart{float:right;width:min(34%,120px);aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid #8a6a3a;margin:30px 0 4px 8px}
 .k.def{border-style:dashed}.k.def .st::before{content:"守 "}
 .k.back{background:repeating-linear-gradient(45deg,#3b4f86,#3b4f86 5px,#22305a 5px,#22305a 10px);border-color:#8ea6e8;color:#dfe7ff;justify-content:center;align-items:center;text-align:center;font-weight:700}
 .k.back.op{background:repeating-linear-gradient(45deg,#8a3434,#8a3434 5px,#561c1c 5px,#561c1c 10px);border-color:#e59a9a}
@@ -681,6 +686,15 @@ function allCards(){
 function findU(u){return allCards().find(c=>c.uid==u)}
 
 // ---- カード1枚の見た目
+// ---- カードの絵（カードID → 画像ファイル）。絵がないカードは文字だけのまま
+// 差し替える時は、新しいファイルを別の名前（例：HN05-2.webp）で art/ に置き、ここを書き換える
+// （端末に保存された古い絵が残らないよう、同じ名前で上書きしない）
+// 元の絵は本部の art/合格画像/。ここにあるのはアプリ用に 480px の webp に軽くした写し
+const ART={
+  // 歯車：12-15 22:48 仮合格（あとで描き直し予定）
+  HN02:'art/HN02-1.webp',HN03:'art/HN03-1.webp',HN04:'art/HN04-1.webp',
+  HN05:'art/HN05-1.webp',HN06:'art/HN06-1.webp',HN07:'art/HN07-1.webp',
+};
 function cardFace(c,o={}){
   if(!c)return '';
   if(c.hidden)return `<div class="k back${o.op?' op':''}">${o.st?'伏せ':'裏側'}</div>`;
@@ -690,6 +704,7 @@ function cardFace(c,o={}){
   if(c.tuner||t.tuner)cls+=' tuner';
   if(c.pos==='DEF')cls+=' def';
   if(o.can)cls+=' can';if(o.sel)cls+=' sel';
+  const art=ART[c.cid];if(art)cls+=' art';
   let top='',st='',stc='';
   if(kd==='monster'){
     const lv=c.v?c.v.LV:(c.lv??t.lv);
@@ -702,7 +717,7 @@ function cardFace(c,o={}){
     if(c.set)st='伏せ';
     if(c.gc!=null){st=`ギア${c.gc}`;stc='gc'}
   }
-  return `<div class="${cls}" data-u="${c.uid}" data-c="${esc(c.cid)}">${top}<span class="n">${esc(short(c.n||t.n))}</span>${st?`<span class="st ${stc}">${st}</span>`:''}</div>`;
+  return `<div class="${cls}" data-u="${c.uid}" data-c="${esc(c.cid)}"${art?` style="--art:url('${art}')"`:''}>${top}<span class="n">${esc(short(c.n||t.n))}</span>${st?`<span class="st ${stc}">${st}</span>`:''}</div>`;
 }
 function slotH(c,cls,o={}){return `<div class="slot ${cls}"${o.l?` data-l="${o.l}"`:''}>${c?cardFace(c,o):''}</div>`}
 function flags(c,can,tg){return c&&!c.hidden?{can:can.has(c.uid)||tg.has(c.uid),sel:selU==c.uid}:{}}
@@ -782,7 +797,7 @@ function showDetail(cid,uid,keep){
     if(v&&(v.LV!==t.lv||v.ATK!==t.a||v.DEF!==t.df))sv+=`<div class="ty">元の値：レベル${t.lv}・攻撃力${t.a}・守備力${t.df}</div>`;
   }
   const pos=live&&live.pos?`・${live.up===false?'裏側':''}${live.pos==='ATK'?'攻撃表示':'守備表示'}`:'';
-  $('#detail').innerHTML=`<button class="x" id="dclose">✕</button><h3>${esc(t.n)}</h3><div class="ty">【${esc(kindJa(t))}】${pos}</div>${sv}<pre>${esc(t.text)}</pre>`;
+  $('#detail').innerHTML=`<button class="x" id="dclose">✕</button>${ART[cid]?`<img class="dart" src="${ART[cid]}" alt="">`:''}<h3>${esc(t.n)}</h3><div class="ty">【${esc(kindJa(t))}】${pos}</div>${sv}<pre>${esc(t.text)}</pre>`;
   $('#detail').hidden=false;
 }
 function hideDetail(){$('#detail').hidden=true;renderBanner()}
