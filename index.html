@@ -206,6 +206,14 @@ body.ingame #hdr{display:none}
 #sheet .go{background:#05080f;border:1.5px solid #c9f24a;color:#c9f24a;border-radius:6px 14px 6px 14px}
 #sheet .cmpt td,#sheet .cmpt th{border-color:rgba(255,255,255,.2)}
 #sheet .cmpt .w{color:#7ef0a0}
+#phmenu{position:absolute;right:calc(env(safe-area-inset-right) + 76px);top:calc(env(safe-area-inset-top) + 6px);z-index:60;display:flex;flex-direction:column;gap:5px;padding:8px 8px 6px;background:rgba(8,12,24,.95);border:1.5px solid rgba(232,194,90,.6);border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.6);max-height:calc(var(--vh) - 12px)}
+#phmenu[hidden]{display:none}
+#phmenu .pmt{font-size:12px;font-weight:700;color:#ffd76a;text-align:center;line-height:1.3;max-width:180px}
+#phmenu .pmt small{display:block;font-weight:400;color:#cfd8ee;font-size:11px}
+#phmenu button{width:180px;height:clamp(32px,calc((var(--vh) - 96px) / 7),50px);border-radius:10px;border:2px solid rgba(255,255,255,.18);background:rgba(255,255,255,.05);color:#7d879c;font-size:16px;font-weight:800;letter-spacing:.05em;flex:0 0 auto}
+#phmenu button.now{border-color:#ffe066;color:#ffe066;background:rgba(255,224,102,.12)}
+#phmenu button.ok{border-color:#9cc8ff;color:#fff;background:linear-gradient(180deg,#3a7fd0,#1d4f96)}
+#phmenu button.cx{height:clamp(28px,calc((var(--vh) - 96px) / 8),40px);font-size:13px;color:#e8eefc;border-color:rgba(255,255,255,.3);margin-top:2px}
 .phases{display:flex;align-items:center;justify-content:center;gap:2px;margin:6px 0 4px;flex-wrap:nowrap}
 .phases button{width:38px;height:38px;border-radius:50%;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);font-size:9px;letter-spacing:-.05em;padding:0;font-weight:700;color:#8b95ab !important;flex:0 0 auto}
 .phases button.now{border-color:#ffe066;color:#ffe066 !important;box-shadow:0 0 10px rgba(255,224,102,.5)}
@@ -338,6 +346,7 @@ body.ingame #hdr{display:none}
   </div>
   <div id="detail" hidden></div>
   <div id="sheet" hidden></div>
+  <div id="phmenu" hidden></div>
   <div id="play" hidden></div>
 </div>
 <div id="rot">スマホを横向きにすると遊びやすいです。<button id="rotok">このまま</button></div>
@@ -579,7 +588,8 @@ function newGame(){
 }
 function step(){
   const fn=py.globals.get('play').run;
-  const args=[G.seed,py.toPy(G.choices),G.deck,G.opp,G.first];
+  // 前回見た出来事より後には、その時点の盤面を付けてもらう（CPUの動きに合わせて盤面も1手ずつ変えるため）
+  const args=[G.seed,py.toPy(G.choices),G.deck,G.opp,G.first,seenEv==null?null:Math.max(0,seenEv-1)];
   const out=fn(...args);
   return JSON.parse(out);
 }
@@ -594,13 +604,16 @@ function go(){
   if(autoSkip&&cur.q){const a=autoSkip;autoSkip=null;if(cur.q.kind===a){G.choices.push('end');save();return go()}}
   autoSkip=null;
   declSel=null;selU=null;mode=null;sheetMin=false;pickSel=null;winSel=null;$('#detail').hidden=true;
-  render();
   // 前回から増えた出来事のうち、CPUの行動と結果を1つずつ見せる
   const n=cur.ev.length,from=seenEv;seenEv=n;
   const q=[],mine=[];
-  if(from!==null&&n>from)for(let i=from;i<n;i++){const e=cur.ev[i];if(e.cls==='cmp')q.push({cmpAt:i});else if(playable(e))q.push(e);else mine.push(e)}
+  if(from!==null&&n>from)for(let i=from;i<n;i++){const e=cur.ev[i];if(e.cls==='cmp')q.push(Object.assign({cmpAt:i},e.s?{s:e.s}:{}));else if(playable(e))q.push(e);else mine.push(e)}
   if(from!==null&&n>from)SND.playMany(mine);
-  if(q.some(x=>x.cmpAt!=null||x.who===1))startPlay(q);else if(!cur.q)showEnd();
+  const playing=q.some(x=>x.cmpAt!=null||x.who===1);
+  // 見せ始める前の盤面（見せる最初の出来事の1つ前の時点）から始める
+  const s0=playing&&from>0&&cur.ev[from-1]&&cur.ev[from-1].s;
+  if(s0)renderAt(s0);else render();
+  if(playing)startPlay(q);else if(!cur.q)showEnd();
 }
 // ---- CPUの行動を1つずつ見せる
 function playable(e){return !!e.text&&(e.cls==='turn'||e.who===1||e.cls==='titan'||e.cls==='good'||e.cls==='bad')}
@@ -621,10 +634,14 @@ function startPlay(q){
   }
   playQ=out;playN=out.filter(x=>x.cmpAt==null).length;playI=0;nextPlay();
 }
+// 途中の盤面を描く（見せている間だけ。終わったら本当の今の盤面に戻す）
+let viewS=null;
+function renderAt(s){viewS=s;const r=cur.state;cur.state=s;try{render()}finally{cur.state=r}}
 function nextPlay(){
   clearTimeout(playT);const el=$('#play');
   const x=playQ.shift();
-  if(!x){el.hidden=true;if(cur&&!cur.q)showEnd();return}
+  if(!x){el.hidden=true;if(viewS){viewS=null;render()}if(cur&&!cur.q)showEnd();return}
+  if(x.s)renderAt(x.s);else if(!playQ.length&&viewS){viewS=null;render()}
   if(x.cmpAt!=null){el.hidden=true;showCmp(x.cmpAt);return}
   playI++;
   const side=x.cls==='turn'?'res':x.who===1?'op':x.who===0?'me':'res';
@@ -638,7 +655,7 @@ function nextPlay(){
   const [tt,tn]=SPDMS[SPD.get()]||SPDMS.slow;
   if(!hold&&tn)playT=setTimeout(nextPlay,x.cls==='turn'?tt:tn);
 }
-function skipPlay(){clearTimeout(playT);const cm=playQ.filter(x=>x.cmpAt!=null).pop();playQ=cm?[cm]:[];nextPlay()}
+function skipPlay(){clearTimeout(playT);const cm=playQ.filter(x=>x.cmpAt!=null).pop();playQ=cm?[cm]:[];if(!cm&&viewS){viewS=null;render()}nextPlay()}
 function cmpCount(){return cur.ev.filter(e=>e.cls==='cmp').length}
 function showCmp(at){
   SND.play('cmp');
@@ -773,9 +790,25 @@ function render(){
   // 直近の出来事
   const rec=cur.ev.filter(e=>e.cls!=='cmp'&&e.text).slice(-4);
   $('#ticker').innerHTML=rec.map(e=>`<div class="${e.who===0?'p0':e.who===1?'p1':''} ${e.cls||''}">${esc((e.who===0?'あなた：':e.who===1?'CPU：':'')+e.text)}</div>`).join('');
-  renderBanner();renderSheet();
+  renderBanner();renderSheet();renderPhMenu();
   if(cur.q&&cur.q.kind==='confirm'&&TX[cur.q.c])showDetail(cur.q.c,cur.q.u,true);
   else if(selU!=null){const c=findU(selU);if(c&&!c.hidden)showDetail(c.cid,c.uid,true)}
+}
+// フェイズの選択：右上の丸ボタンの横に、大きいボタンを縦に並べる（スクロールなし）
+function renderPhMenu(){
+  const el=$('#phmenu'),q=cur&&cur.q;
+  if(!(mode&&mode.t==='phase'&&q)){el.hidden=true;return}
+  const cur1=cur.state.phase;
+  const ok=new Set();
+  const first1=q.kind==='main'&&q.phase==1&&cur.state.turn===1;
+  if(first1){ok.add('エンド')}
+  else if(q.kind==='main'&&q.phase==1){ok.add('バトル');ok.add('進撃')}
+  else if(q.kind==='main'){ok.add('エンド')}
+  else if(q.kind==='battle'){ok.add('進撃')}
+  let h=`<div class="pmt">フェイズを選ぶ${first1?'<small>先攻1ターン目はエンドだけ</small>':''}</div>`;
+  h+=PH.map(p=>`<button class="${p===cur1?'now':ok.has(p)?'ok':''}" ${ok.has(p)?`data-ph="${p}"`:'disabled'}>${p}</button>`).join('');
+  h+=`<button class="cx" data-cancel="1">閉じる</button>`;
+  el.innerHTML=h;el.hidden=false;
 }
 function renderBanner(){
   const q=cur.q,b=$('#banner');
@@ -851,18 +884,7 @@ function renderSheet(){
     h+=os.map(o=>`<button class="opt${o.t.startsWith('EX')?' ex':''}" data-k="${esc(o.k)}">${esc(o.t)}</button>`).join('');
     h+=`</div><div class="bar2"><button class="yb no" data-cancel="1">キャンセル</button></div>`;
   }
-  else if(mode&&mode.t==='phase'){
-    const cur1=cur.state.phase;const ci=PH.indexOf(cur1);
-    const ok=new Set();
-    const first1=q.kind==='main'&&q.phase==1&&cur.state.turn===1;
-    if(first1){ok.add('エンド')}
-    else if(q.kind==='main'&&q.phase==1){ok.add('バトル');ok.add('進撃')}
-    else if(q.kind==='main'){ok.add('エンド')}
-    else if(q.kind==='battle'){ok.add('進撃')}
-    h+=`<div class="ttl">移るフェイズを選んでください<small>${first1?'先攻1ターン目はバトル・進撃・メイン2がないので、エンドへ進みます':'進む順：メイン1 → バトル → 進撃 → メイン2 → エンド'}</small></div><div class="phases">`;
-    h+=PH.map((p,i)=>`${i?'<i></i>':''}<button class="${p===cur1?'now':ok.has(p)?'ok':''}" ${ok.has(p)?`data-ph="${p}"`:'disabled'}>${p}</button>`).join('');
-    h+=`</div><div class="bar2"><button class="yb no" data-cancel="1">キャンセル</button></div>`;
-  }
+  else if(mode&&mode.t==='phase'){sh.hidden=true;return}
   else if(mode&&mode.t==='all'){
     h+=`<div class="ttl">${esc(q.prompt)}<small>いまできることの一覧です</small></div><div class="acts">`;
     h+=q.options.map(o=>`<button class="opt${o.k==='end'?' end':o.t.startsWith('EX')?' ex':''}" data-k="${esc(o.k)}">${esc(o.t)}</button>`).join('');
@@ -934,7 +956,7 @@ function showEnd(){
   showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>${devBtn()}`,'end',true);
 }
 // ---- 開発モード（報告用にコピー）
-const APPVER='2026-12-16b';
+const APPVER='2026-12-16c';
 const DEV={get(){try{return localStorage.getItem('titan-dev')==='1'}catch(e){return false}},set(v){try{localStorage.setItem('titan-dev',v?'1':'0')}catch(e){}}};
 {const m=location.search.match(/[?&]dev=([01])/);if(m)DEV.set(m[1]==='1')}
 function refreshDev(){document.body.classList.toggle('dev',DEV.get())}
@@ -1028,6 +1050,7 @@ document.addEventListener('click',e=>{
   const b=t.closest('button');
   if(b&&b.id==='pskip'){skipPlay();return}
   if(t.closest('#play')){nextPlay();return}
+  if(mode&&mode.t==='phase'&&!t.closest('#phmenu')&&!t.closest('#phase')){mode=null;render();return}
   if(b){
     if(b.id==='mclose'){closeModal();return}
     if(b.id==='startbtn'){newGame();return}
@@ -1049,7 +1072,7 @@ document.addEventListener('click',e=>{
     if(b.id==='bHelp'){showHelp();return}
     if(b.id==='bSnd'){showModal(`<button class="tb close" id="mclose">閉じる</button><h3>音</h3><div class="st">タップで切り替えます。iPhone のマナーモード中は鳴りません。</div><div class="sndrow">${sndBtns()}</div><h3 style="margin-top:12px">CPUの動きを見せる速さ</h3><div class="st">攻撃とその結果は、どの速さでもタップするまで止まります。</div><div class="sndrow spdrow">${spdBtns()}</div>`);return}
     if(b.id==='bAll'){if(freeTurn()){mode={t:'all'};hideDetail()}else sheetMin=false;render();return}
-    if(b.id==='phase'){if(freeTurn()){mode={t:'phase'};selU=null;hideDetail();render()}return}
+    if(b.id==='phase'){if(mode&&mode.t==='phase')mode=null;else if(freeTurn()){mode={t:'phase'};selU=null;hideDetail()}render();return}
     if(b.id==='dclose'){selU=null;hideDetail();if(mode&&mode.t==='card')mode=null;render();return}
     if(b.id==='sheetmin'){sheetMin=true;renderSheet();return}
     if(b.id==='sheetmax'){sheetMin=false;renderSheet();return}

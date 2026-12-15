@@ -38,6 +38,9 @@ class Ctl:
         # 効果を発動するかの確認は前の版に無かった。古い記録（y/n が無い）は「発動する」で続ける
         if q.get('kind') == 'confirm' and self.i < len(self.choices) and self.choices[self.i] not in ('y', 'n'):
             return 'y'
+        # 特殊召喚の表示形式は前の版に無かった。古い記録は今までどおりの表示形式で続ける
+        if q.get('pos_ask') and self.i < len(self.choices) and self.choices[self.i] not in ('A', 'D'):
+            return q['pos_ask']
         if self.i < len(self.choices):
             c = self.choices[self.i]
             self.i += 1
@@ -78,12 +81,31 @@ class PlayGame(ThemeGame):
         self.ev = []        # 画面に出す出来事
         self.phase = ''
         self.log_on = True
+        self.snap_from = None   # この番号からの出来事に、その時点の盤面を付ける（CPUの動きを1手ずつ見せるため）
+        for q in self.P:
+            q.sset = []         # 伏せた魔法（速攻魔法以外）。表になるまで効果は働かない
 
     def E(self, who, text, cls='', c=None):
         e = dict(t=self.turn, who=who, text=text, cls=cls)
         if c is not None:
             e['c'] = c.d.cid    # 画面で札の絵を出すため（裏向きのカードには付けない）
+        # 1つ前の出来事に「その出来事が終わった後の盤面」を付ける
+        j = len(self.ev) - 1
+        if self.snap_from is not None and j >= self.snap_from and 's' not in self.ev[j]:
+            try:
+                self.ev[j]['s'] = state(self)
+            except Exception:
+                pass
         self.ev.append(e)
+
+    # ---------------------------------------------------------- 特殊召喚の表示形式（人は選ぶ）
+    def summon(self, p, c, how, pos='ATK', src=None, ez=False):
+        if p.idx == HUMAN and how == 'special' and pos in ('ATK', 'DEF') and not c.d.eff.get('token'):
+            ch = ask('pick', f"{nm(c)}を特殊召喚します。表示形式を選んでください",
+                     [('A', '攻撃表示', c.uid, c.d.cid), ('D', '守備表示', c.uid, c.d.cid)],
+                     pos_ask='A' if pos == 'ATK' else 'D', src=nm(c))
+            pos = 'ATK' if ch == 'A' else 'DEF'
+        return ThemeGame.summon(self, p, c, how, pos, src, ez)
 
     def L(self, *a):
         if not a:
@@ -513,7 +535,29 @@ def ex_options(g, p):
     return out
 
 
+def st_used(p):
+    return len(p.st) + len(getattr(p, 'sset', ()))
+
+
 def human_main_actions(g, p, phase, first_turn):
+    acts = _main_actions(g, p, phase, first_turn)
+    # 伏せた魔法：手札から発動するときと同じことを、場から表にして行う
+    for c in list(getattr(p, 'sset', ())):
+        i = p.sset.index(c)
+        p.sset.remove(c)
+        p.hand.append(c)
+        try:
+            sub = [(lab, a) for lab, a in _main_actions(g, p, phase, first_turn)
+                   if len(a) > 1 and a[1] is c and a[0] not in ('set', 'ns', 'nset')]
+        finally:
+            p.hand.remove(c)
+            p.sset.insert(i, c)
+        for lab, a in sub:
+            acts.append((f"伏せたカードを表に：{lab}", ('from_set', c, a)))
+    return acts
+
+
+def _main_actions(g, p, phase, first_turn):
     turn = g.turn
     can_spell = p.lock_until < turn
     acts = []
@@ -526,7 +570,7 @@ def human_main_actions(g, p, phase, first_turn):
         acts.append((f"EX：{nm(ex)}（Lv{ex.d.lv}）を {'＋'.join(nm(m) for m in mats)} をリリースして呼び出す",
                      ('mori_ex', ex, mats)))
     # 永続魔法を置く
-    if can_spell and len(p.st) < 5:
+    if can_spell and st_used(p) < 5:
         done = set()
         for c in p.hand:
             if c.d.kind == 'spell' and c.d.sub == 'continuous' and ('aura' in c.d.eff or 'cont' in c.d.eff) \
@@ -597,6 +641,7 @@ def human_main_actions(g, p, phase, first_turn):
             if need == 0:
                 if g.free_mz(p) > 0:
                     acts.append((f"召喚：{nm(c)}（Lv{d.lv}）", ('ns', c, ())))
+                    acts.append((f"セット：{nm(c)}（Lv{d.lv}・裏側守備表示）", ('nset', c, ())))
                 continue
             th = d.eff.get('theme')
             combos = []
@@ -618,13 +663,14 @@ def human_main_actions(g, p, phase, first_turn):
                     continue
                 seen.add(key)
                 acts.append((f"アドバンス召喚：{nm(c)}（Lv{d.lv}）← {'＋'.join(nm(m) for m in cb)} をリリース", ('ns', c, cb)))
-    # 伏せる
-    if len(p.st) < 5:
+                acts.append((f"アドバンスセット：{nm(c)}（Lv{d.lv}・裏側守備表示）← {'＋'.join(nm(m) for m in cb)} をリリース", ('nset', c, cb)))
+    # 伏せる（魔法は発動できる条件がそろっていなくても伏せられる。フィールド魔法は除く）
+    if st_used(p) < 5:
         done = set()
         for c in p.hand:
             if c.d.cid in done:
                 continue
-            if c.d.kind == 'trap' or (c.d.kind == 'spell' and c.d.sub == 'quick'):
+            if c.d.kind == 'trap' or (c.d.kind == 'spell' and c.d.sub != 'field'):
                 done.add(c.d.cid)
                 acts.append((f"伏せる：{nm(c)}", ('set', c)))
     # 表示形式の変更・反転召喚
@@ -642,7 +688,7 @@ def gear_actions(g, p, can_spell):
     acts = []
     o = g.P[1 - p.idx]
     box = gear.gearbox(g, p)
-    if can_spell and box is None and len(p.st) < 5:
+    if can_spell and box is None and st_used(p) < 5:
         b = next((x for x in p.hand if x.d.eff.get('gearbox')), None)
         if b:
             acts.append((f"永続魔法：{nm(b)} を発動", ('gbox_place', b)))
@@ -680,7 +726,7 @@ def gear3_actions(g, p, can_spell):
     acts = []
     if not can_spell:
         return acts
-    if len(p.st) < 5:
+    if st_used(p) < 5:
         done = set()
         for c in p.hand:
             if (c.d.eff.get('furnace') or c.d.eff.get('boom')) and c.d.cid not in done:
@@ -747,7 +793,7 @@ def gear_do(g, p, act):
         if src is p.deck:
             g.shuffle(p)
         g.use(p.idx, 'shift_' + tier)
-        if tier == 'mid' and x in p.mz and len(p.st) < 5:
+        if tier == 'mid' and x in p.mz and st_used(p) < 5:
             cands = gear.equip_cands(p, x)
             if cands:
                 ch = ask('confirm', f"{sn}の②（墓地・デッキの「歯車」モンスター1体を装備）を発動しますか？",
@@ -905,7 +951,13 @@ def human_do(g, p, act):
             p.gy.append(cost)
         p.opt.add(('ssg', c.d.cid))
         g.summon(p, c, 'special', pref_pos(c), p.gy)
-    elif k == 'ns':
+    elif k == 'from_set':
+        _, c, a = act
+        p.sset.remove(c)
+        p.hand.append(c)
+        g.E(p.idx, f"伏せていた {nm(c)} を表にした", 'spell', c)
+        human_do(g, p, a)
+    elif k in ('ns', 'nset'):
         _, c, trib = act
         th = c.d.eff.get('theme')
         tth = bool(trib) and all(t.d.eff.get('theme') == th and th for t in trib)
@@ -917,12 +969,23 @@ def human_do(g, p, act):
                 p.opt.add(('rl', t.d.cid))
                 g.do_actions(p, ra, t)
         c.trib_theme = tth
-        g.summon(p, c, 'tribute' if trib else 'normal', 'ATK', p.hand)
+        if k == 'nset':
+            # 裏側守備表示でセット（召喚に成功した場合の効果は起きない。反転召喚したときに起きる）
+            p.hand.remove(c)
+            c.reset()
+            c.face_up, c.pos, c.sum_turn = False, 'DEF', g.turn
+            p.mz.append(c)
+            g.E(p.idx, f"{nm(c)} を{'アドバンス' if trib else ''}セット（裏側守備表示）")
+        else:
+            g.summon(p, c, 'tribute' if trib else 'normal', 'ATK', p.hand)
     elif k == 'set':
         c = act[1]
         p.hand.remove(c)
         c.set_turn = turn
-        p.st.append(c)
+        if c.d.kind == 'spell' and c.d.sub != 'quick':
+            p.sset.append(c)    # 表にするまで効果は働かない
+        else:
+            p.st.append(c)
         g.E(p.idx, f"{nm(c)} を伏せた")
     elif k == 'flip':
         m = act[1]
@@ -1326,7 +1389,7 @@ def state(g, viewer=HUMAN):
             pos=min(q.pos, engine.WIN_POS), deck=len(q.deck), extra=[cview(g, c) for c in q.extra] if mine else len(q.extra),
             hand=[cview(g, c) for c in q.hand] if mine else len(q.hand),
             mz=[mview(g, m, viewer) for m in q.mz], ez=mview(g, q.ez, viewer) if q.ez else None,
-            st=[st_view(g, s, mine, q) for s in q.st],
+            st=[st_view(g, s, mine, q) for s in q.st] + [dict(cview(g, s, hide=not mine), set=True) for s in getattr(q, 'sset', ())],
             fz=cview(g, q.fz) if q.fz else None,
             gy=[cview(g, c) for c in q.gy], ban=[cview(g, c) for c in q.ban],
             tri=[cview(g, c) for c in q.triumph],
@@ -1345,7 +1408,7 @@ def all_texts(decks):
 
 
 # ====================================================================== 入口
-def run(seed, choices, mydeck='seiza', opp='first', first=None):
+def run(seed, choices, mydeck='seiza', opp='first', first=None, snap_from=None):
     """choices（文字列のリスト）を最初から再生し、次の質問か結果を返す"""
     global CTL, MY_DECKS
     if MY_DECKS is None:
@@ -1358,6 +1421,7 @@ def run(seed, choices, mydeck='seiza', opp='first', first=None):
     if first is None:
         first = seed % 2
     g = PlayGame(mine, od, 'smart', 'smart', seed=seed, opts=dict(oopts), first=first)
+    g.snap_from = snap_from
     g.E(-1, f"{'あなた' if first == HUMAN else 'CPU'}の先攻です（先攻1ターン目はドロー・バトル・進撃なし）", 'turn')
     q = None
     result = None
