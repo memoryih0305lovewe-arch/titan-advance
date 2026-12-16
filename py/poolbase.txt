@@ -13,6 +13,7 @@ from cards import CardDef, TRAP_MON, TRAP_MON_ATK, HAND_MON
 DEF8 = [TRAP_MON] * 3 + [TRAP_MON_ATK] * 3 + [HAND_MON] * 2
 
 CARDS, TEXT, DISP, META, ORDER, THEMES, COUNTS = {}, {}, {}, {}, {}, {}, {}
+DSUB = {}   # 表示用の種類（装備魔法・フィールド魔法）。シミュでは別の種類として動かす
 
 OPT = "このカード名の効果は1ターンに1度しか使用できない。\n"
 OPT1 = "このカード名の①の効果は1ターンに1度しか使用できない。\n"
@@ -61,7 +62,7 @@ def Mo(cid, name, lv, atk, df, text, sub='effect', extra=False, **eff):
 
 
 def Nm(cid, name, lv, atk, df, flavor):
-    return Mo(cid, name, lv, atk, df, f"（通常モンスター）{flavor}", sub='normal')
+    return Mo(cid, name, lv, atk, df, flavor, sub='normal')
 
 
 def Sp(cid, name, sub, text, **eff):
@@ -70,6 +71,8 @@ def Sp(cid, name, sub, text, **eff):
     if th and not th.startswith('_'):
         eff.setdefault('theme', th)
     simsub = {'equip': 'normal', 'field': 'continuous'}.get(sub, sub)
+    if sub != simsub:
+        DSUB[cid] = sub     # 表示用の種類（装備魔法・フィールド魔法）。処理は simsub のまま
     d = CardDef(cid, name, 'spell', simsub, eff=eff)
     return _add(d, text, SP_DISP[sub])
 

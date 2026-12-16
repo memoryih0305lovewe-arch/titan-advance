@@ -1354,6 +1354,8 @@ def cview(g, c, hide=False):
         return dict(hidden=True)
     d = c.d
     r = dict(uid=c.uid, cid=d.cid, n=d.name, k=d.kind, s=d.sub, ex=d.extra)
+    if d.cid in poolbase.DSUB:
+        r['ds'] = poolbase.DSUB[d.cid]   # 表示用の種類
     if d.kind == 'monster' or d.lv:
         r.update(lv=d.lv, a=d.atk, df=d.df, tuner=bool(d.eff.get('tuner')))
     return r
@@ -1404,6 +1406,8 @@ def all_texts(decks):
             if d.cid not in seen:
                 seen[d.cid] = dict(n=d.name, k=d.kind, s=d.sub, lv=d.lv, a=d.atk, df=d.df, ex=d.extra,
                                    tuner=bool(d.eff.get('tuner')), text=card_text(d))
+                if d.cid in poolbase.DSUB:
+                    seen[d.cid]['ds'] = poolbase.DSUB[d.cid]
     return seen
 
 
