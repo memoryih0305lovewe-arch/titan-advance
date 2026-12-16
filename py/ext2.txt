@@ -174,7 +174,11 @@ class PoolGame(ThemeGame):
             x.reset()
             p.hand.append(x)
             pos = 'DEF' if it == 'DEF' else 'ATK'
-            self.summon(p, card, 'special', pos, p.hand)
+            self.pos_fixed = True     # 表示形式は参加する項目で選んである
+            try:
+                self.summon(p, card, 'special', pos, p.hand)
+            finally:
+                self.pos_fixed = False
             self.decl[card.uid] = [card, it, True]
             return
         ThemeGame.apply_window(self, p, card, patches)

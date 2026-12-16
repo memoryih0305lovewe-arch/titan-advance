@@ -99,7 +99,8 @@ class PlayGame(ThemeGame):
 
     # ---------------------------------------------------------- 特殊召喚の表示形式（人は選ぶ）
     def summon(self, p, c, how, pos='ATK', src=None, ez=False):
-        if p.idx == HUMAN and how == 'special' and pos in ('ATK', 'DEF') and not c.d.eff.get('token'):
+        if p.idx == HUMAN and how == 'special' and pos in ('ATK', 'DEF') and not c.d.eff.get('token') \
+                and not getattr(self, 'pos_fixed', False):    # 表示形式の指定がない特殊召喚だけ選ぶ（12-16）
             ch = ask('pick', f"{nm(c)}を特殊召喚します。表示形式を選んでください",
                      [('A', '攻撃表示', c.uid, c.d.cid), ('D', '守備表示', c.uid, c.d.cid)],
                      pos_ask='A' if pos == 'ATK' else 'D', src=nm(c))
@@ -803,7 +804,7 @@ def gear_do(g, p, act):
                     gear.do_equip(g, p, x, e)
     elif k == 'g_drv3':
         _, d, e = act
-        p.opt.add(('drv3',))
+        p.opt.add(('drv3',))   # 装備モンスターの1ターンに1度は使わない（12-16 本部）
         g.use(p.idx, 'drive3')
         g.E(p.idx, f"{nm(d)} の③：装備した {nm(e)} の効果を使う", 'spell', d)
         g.do_actions(p, gear.drive_acts(e), e)

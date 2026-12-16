@@ -251,7 +251,7 @@ def ks_step(g, p, phase):
                 return True
             if phase == 2 and not p.ns_used and c.d.lv <= 4:
                 p.ns_used = True
-                g.summon(p, c, 'normal', pref_pos(c), p.hand)
+                g.summon(p, c, 'normal', 'ATK', p.hand)   # 12-16 通常召喚は表側攻撃（または裏側守備セット）
                 return True
     return False
 

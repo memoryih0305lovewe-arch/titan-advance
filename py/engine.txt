@@ -17,7 +17,7 @@ DEFAULT_OPTS = dict(
     cleanup_triggers=True,
     first_turn_skip=True,
     max_turns=80,
-    hand_limit=6,
+    hand_limit=999,   # 12-16 ルール設計室の決定：手札の上限なし
     start_hand=5,
     window_threshold=1.0,
     whatif_defender_winner_stays=False,
@@ -762,7 +762,11 @@ class Game:
         for x in list(cand):
             if self.free_mz(p) == 0:
                 break
-            self.summon(p, x, 'special', pos, p.deck)
+            self.pos_fixed = True     # カード文で表示形式が決まっている（離れたモンスターと同じ）
+            try:
+                self.summon(p, x, 'special', pos, p.deck)
+            finally:
+                self.pos_fixed = False
             x.neg_turn = self.turn
             joined.append(x)
         self.shuffle(p)
