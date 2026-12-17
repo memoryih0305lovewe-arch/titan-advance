@@ -796,8 +796,8 @@ def gear_do(g, p, act):
         if tier == 'mid' and x in p.mz and st_used(p) < 5:
             cands = gear.equip_cands(p, x)
             if cands:
-                ch = ask('confirm', f"{sn}の②（墓地・デッキの「歯車」モンスター1体を装備）を発動しますか？",
-                         [('y', '効果発動'), ('n', 'キャンセル')], u=x.uid, c=x.d.cid, src=sn)
+                ch = ask('confirm', f"{sn}の②で、墓地・デッキの「歯車」モンスター1体を装備しますか？（発動しない効果です）",
+                         [('y', '装備する'), ('n', '装備しない')], u=x.uid, c=x.d.cid, src=sn)
                 if ch == 'y':
                     cands.sort(key=lambda c: (c not in p.gy, -tval(g, p, c)))
                     (e,) = g.pick_one(p, [(c,) for c in cands], f"{sn}：装備する「歯車」モンスターを選んでください（墓地にあれば墓地から）", sn)
