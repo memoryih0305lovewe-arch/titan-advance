@@ -112,11 +112,11 @@ for cid in ('M09', 'M09'):                 # 風待 凪2枚と入れ替え
 V07_FIRST = _v7 + [FIRST] * 2
 
 # ---- もしもの検証：守るターンの道具（12/14、効果文は仮）
-TRAP_MON = CardDef('D01', '仮・伏兵の罠（罠モンスター 星4 1000/2000）', 'trap', 'normal', 4, 1000, 2000,
+TRAP_MON = CardDef('D01', '伏兵の罠', 'trap', 'normal', 4, 1000, 2000,
                    {'win': 'trap_join', 'opp_turn_only': True})
-TRAP_MON_ATK = CardDef('D04', '仮・迎え撃ちの罠（罠モンスター 星4 2000/1000）', 'trap', 'normal', 4, 2000, 1000,
+TRAP_MON_ATK = CardDef('D04', '迎え撃ちの罠', 'trap', 'normal', 4, 2000, 1000,
                        {'win': 'trap_join', 'opp_turn_only': True, 'join_pos': 'ATK'})
-HAND_MON = M('D02', '仮・割り込みの盾兵（星3 800/1600）', 3, 800, 1600, {'win': 'hand_join', 'opt_name': True})
+HAND_MON = M('D02', '割り込みの盾兵', 3, 800, 1600, {'win': 'hand_join', 'opt_name': True})
 TRAP_WEAK = CardDef('D03', '仮・迎撃の罠', 'trap', 'normal', eff={'win': 'weaken_opp', 'amt': 800, 'lv': 2})
 FIRST_V = M('F02', 'ファースト・ヴァンガード（星4 1700/1200）', 4, 1700, 1200, {'first_face': True, 'first_fam': True}, sub='effect')
 STEP_GIRL = M('F03', 'ファースト・ステップガール（仮・星4 1000/1000）', 4, 1000, 1000, {'step_girl': True, 'first_fam': True})
