@@ -385,6 +385,9 @@ class Game:
         base = d.atk if item == 'ATK' else d.df if item == 'DEF' else d.lv
         if item == 'ATK':
             base += m.perm_atk
+            if m.owner == self.tp:
+                # 神器化身の装備①（v1.3・12-22 本部）：自分のターンの間、装備モンスターの攻撃力は700アップ
+                base += sum(e.d.eff.get('equip_atk_own', 0) for e in m.equips)
         base += sum(v for it, v in m.mods if it == item)
         cb = d.eff.get('cmp_bonus')
         if cb and cb[0] == item:
@@ -551,6 +554,7 @@ class Game:
         self.tpi = tpi
         self.decl = {}
         self.ghosts = []
+        self.adv_start(t)           # 進撃フェイズ開始時の効果
         dT = choose_first(self, t, o)
         self.set_decl(t, dT)            # ターンプレイヤーが先に表示形式を変えて宣言
         dO = choose_response(self, o, t)    # 相手はそれを見てから宣言
@@ -632,6 +636,9 @@ class Game:
                 c.reset()
                 p.triumph.append(c)
                 self.stats['triumph'][c.owner] += 1
+                own = self.on_triumph(p, c)     # 「凱旋が確定した場合」の効果
+                if own is not None:
+                    destroyed_family[own] += 1
 
             elif res < 0:
                 own = self.destroy(c, by_cmp=True)
@@ -716,6 +723,45 @@ class Game:
 
     def on_check_phase(self):
         pass
+
+    def note(self, pi, text, cls='', c=None):
+        """画面の記録に出す（エンジンだけのときは何もしない）"""
+        pass
+
+    # ------------------------------------------------------------------ v1.3 で戦闘から直した効果（12-22 本部 基準デッキ）
+    def adv_start(self, p):
+        """自分の進撃フェイズ開始時に発動できる効果（風待 凪①・神器化身の八尺瓊勾玉②）"""
+        for m in list(p.monsters()):
+            if not (m.face_up and m in p.monsters()) or m.neg_turn == self.turn:
+                continue
+            if m.d.eff.get('adv_search') and m.pos == 'ATK' and ('name', m.d.cid) not in p.opt:
+                cand = [x for x in p.deck if x.d.family]
+                if cand:
+                    p.opt.add(('name', m.d.cid))
+                    x = max(cand, key=lambda y: hand_value(self, p, y) + (1 if y.d.cid not in {h.d.cid for h in p.hand} else 0))
+                    p.deck.remove(x); p.hand.append(x); self.shuffle(p)
+                    self.use(p.idx, 'nagi_search')
+                    self.note(p.idx, f"{m.d.name} の効果：{x.d.name} をデッキから手札に加えた", 'spell', m)
+            names = {e.d.cid for e in m.equips}
+            if {'S04', 'S05', 'S06'} <= names and ('name', 'S06') not in p.opt and p.deck:
+                s6 = next(e for e in m.equips if e.d.cid == 'S06')
+                p.opt.add(('name', 'S06'))
+                self.draw(p, 1, mandatory=False)
+                self.use(p.idx, 'magatama_draw')
+                self.note(p.idx, f"{s6.d.name} の効果：1枚ドロー", 'spell', s6)
+
+    def on_triumph(self, p, c):
+        """凱旋が確定した場合（ファースト・ゴーレムシューター②）。破壊したモンスターの持ち主（テーマ）を返す"""
+        if c.d.eff.get('golem') and ('golem2', c.d.cid) not in p.opt:
+            q = self.P[1 - p.idx]
+            tg = list(q.monsters())
+            if tg:
+                p.opt.add(('golem2', c.d.cid))
+                x = max(tg, key=lambda y: mval(y, p.prm))
+                self.note(p.idx, f"{c.d.name} の凱旋が確定：相手の {x.d.name if x.face_up else '裏側のモンスター'} を破壊", 'spell', c)
+                self.use(p.idx, 'golem2')
+                return self.destroy(x)
+        return None
 
     def valid_part(self, c, act):
         p = self.P[c.owner]
@@ -1330,7 +1376,6 @@ def main_step(g, p, phase):
                     x = ai_pick_search(g, p, cand)
                     picked.add(x.d.cid)
                     g.summon(p, x, 'special', pref_pos(x), p.deck)
-                    x.no_atk_turn = turn
                 g.shuffle(p)
                 return True
             if ('ef1', 'E01') not in p.opt:
