@@ -70,11 +70,13 @@ header h1{font-size:14px;margin:0;flex:1;font-weight:800}
 .tb{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:4px 10px;min-height:34px;font-size:13px}
 body.ingame{overflow:hidden;background:#0b1220}
 body.ingame #hdr{display:none}
-#game{--sl:clamp(112px,16vw,180px);--sr:66px;--sw:var(--sl);--band:46px;
-  --pw:clamp(250px,calc(var(--sl) + (var(--vw) - var(--sl) - var(--sr) - 7.3 * var(--cw) - 18px) / 2 + 1.15 * var(--cw) - 2px),340px);
+#game{--sl:clamp(112px,16vw,180px);--sr:66px;--sw:var(--sl);--band:clamp(46px,calc(var(--ch) * .78),96px);
+  --pw:clamp(250px,calc(var(--sl) + (var(--vw) - var(--sl) - var(--sr) - 7.3 * var(--cw) - 18px) / 2 + 1.15 * var(--cw) - 2px),400px);
+  --hw:calc(var(--ch) * 1.1 * 5 / 7);
   --vw:calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right));--vh:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
-  --ch:clamp(38px,calc((var(--vh) - var(--band) - 26px) / 4.59),100px);
-  --cw:min(calc(var(--ch) * 1.6),calc((var(--vw) - var(--sl) - var(--sr) - 34px) / 7.3),124px);
+  /* 場の区画は正方形（縦長のカードを横に倒しても収まる）。行：魔法罠.82・モンスター1・帯.78・モンスター1・魔法罠.82・手札1.1 */
+  --ch:clamp(38px,calc((var(--vh) - 26px) / 5.52),128px);
+  --cw:min(var(--ch),calc((var(--vw) - var(--sl) - var(--sr) - 34px) / 7.3));
   position:fixed;inset:0;display:grid;grid-template-columns:var(--sl) 1fr var(--sr);color:#e8eefc;
   background:radial-gradient(ellipse at 50% 50%,#1d3a4a 0%,#13243a 45%,#0b1220 100%);font-size:12px;user-select:none;-webkit-user-select:none;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
@@ -106,19 +108,21 @@ body.ingame #hdr{display:none}
 /* 場 */
 .field{display:grid;justify-content:center;align-content:center;gap:3px;min-height:0;position:relative;
   grid-template-columns:calc(var(--cw) * 1.15) repeat(5,var(--cw)) calc(var(--cw) * 1.15);
-  grid-template-rows:calc(var(--ch) * .82) var(--ch) var(--band) var(--ch) calc(var(--ch) * .82) calc(var(--ch) * .95);padding:3px 0}
+  grid-template-rows:calc(var(--ch) * .82) var(--ch) var(--band) var(--ch) calc(var(--ch) * .82) calc(var(--ch) * 1.1);padding:3px 0}
 .ohand{grid-column:1/-1;display:flex;justify-content:center;align-items:flex-start;overflow:hidden}
 .ohand i{width:calc(var(--cw) * .55);height:30px;margin-left:-6px;border-radius:4px;background:repeating-linear-gradient(45deg,#7a2a2a,#7a2a2a 4px,#4a1414 4px,#4a1414 8px);border:1px solid #c66;transform:translateY(-14px)}
 .slot{border:1.5px solid rgba(160,200,255,.28);border-radius:7px;background:rgba(255,255,255,.04);position:relative;min-width:0;min-height:0}
 .slot.op{border-color:rgba(255,140,140,.28)}
 .slot.ex{border-color:rgba(232,194,90,.6);border-style:dashed}
+.slot.full::before{display:none}
+.slot.mzr{--sh:var(--ch)}.slot.str{--sh:calc(var(--ch) * .82)}.slot.bz{--sh:var(--band)}
 .slot.ex::before{content:attr(data-l);position:absolute;inset:0;display:grid;place-items:center;white-space:nowrap;overflow:hidden;font-size:9.5px;color:rgba(232,194,90,.8)}
 .pile{border-radius:8px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.35);display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;font-size:10px;line-height:1.1;padding:2px;min-width:0;overflow:hidden}
 .pile button{width:100%;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);border-radius:6px;padding:1px;font-size:10px;min-height:0;flex:1 1 0;max-height:24px;white-space:nowrap;overflow:hidden}
 .pile span{white-space:nowrap}
 .pile .cnt{font-size:15px;line-height:1;font-weight:800}
-.pile.deck{background:repeating-linear-gradient(45deg,rgba(60,90,160,.6),rgba(60,90,160,.6) 5px,rgba(30,50,100,.6) 5px,rgba(30,50,100,.6) 10px)}
-.pile.deck.op{background:repeating-linear-gradient(45deg,rgba(150,60,60,.6),rgba(150,60,60,.6) 5px,rgba(90,25,25,.6) 5px,rgba(90,25,25,.6) 10px)}
+.pile.deck{background:var(--back);border-color:#c9a44a;text-shadow:0 1px 3px #000,0 0 4px #000}
+.pile.deck.op{border-color:#e59a9a}.pile.deck:not(.op){border-color:#8fb6ff}
 .band{grid-column:1/8;display:grid;grid-template-columns:calc(var(--cw) * 1.15) 1fr calc(var(--cw) * 1.15);gap:6px;align-items:stretch}
 .track{display:flex;flex-direction:column;justify-content:center;gap:0;min-width:0}
 .tlab{display:flex;justify-content:space-between;font-size:10.5px;line-height:1.1;white-space:nowrap;font-weight:700;padding:0 2px}
@@ -136,47 +140,57 @@ body.ingame #hdr{display:none}
 .tk.gate.on{color:#fff}
 .pc{position:absolute;left:50%;transform:translateX(-50%);font-size:10px;line-height:1;text-shadow:0 0 3px #000}
 .pc.op{top:-12px;color:#ff8080}.pc.me{bottom:-12px;color:#8fb6ff}
-/* カード */
-.k{position:absolute;inset:0;border-radius:6px;border:1.5px solid #8a6a3a;background:linear-gradient(160deg,#f3e2b8,#d9b97a);color:#1d1408;padding:2px 3px;display:flex;flex-direction:column;justify-content:space-between;text-align:left;overflow:hidden;font-size:clamp(9.5px,min(calc(var(--ch) * .19),calc(var(--cw) * .14)),14px);line-height:1.15;cursor:pointer}
+/* カード：縦7:横5。名前・絵・攻守だけ（効果の全文はタップで横の欄に出す） */
+#game{--back:radial-gradient(circle at 50% 50%,rgba(232,194,90,.32) 0 17%,rgba(232,194,90,0) 18%),repeating-linear-gradient(45deg,rgba(232,194,90,.13) 0 1.5px,rgba(0,0,0,0) 1.5px 6px),repeating-linear-gradient(-45deg,rgba(232,194,90,.13) 0 1.5px,rgba(0,0,0,0) 1.5px 6px),linear-gradient(160deg,#22356a,#0b1430)}
+.k{position:absolute;inset:0;border-radius:5px;border:1.5px solid #8a6a3a;background:linear-gradient(160deg,#f3e2b8,#d9b97a);color:#1d1408;padding:3px;display:flex;flex-direction:column;gap:2px;text-align:left;overflow:hidden;line-height:1.12;cursor:pointer;container-type:inline-size}
+.slot>.k{inset:auto;left:50%;top:50%;--kh:calc(min(var(--sh,var(--ch)),var(--cw)) - 5px);height:var(--kh);width:calc(var(--kh) * 5 / 7);transform:translate(-50%,-50%);transition:transform .2s}
+.slot>.k.def{transform:translate(-50%,-50%) rotate(90deg)}
 .k.spell{background:linear-gradient(160deg,#bfe9d9,#6cc2a4);border-color:#1b7a5a}
 .k.trap{background:linear-gradient(160deg,#f1c6e3,#cf7fb5);border-color:#8d2f6f}
 .k.exm{background:linear-gradient(160deg,#ddd0f5,#a993d8);border-color:#5c3f9c}
-.k.tuner{box-shadow:inset 0 0 0 2px #fff6}
-.k .lv{font-weight:800;font-size:.9em;color:#7a4b00;white-space:nowrap;overflow:hidden}
-.k .n{flex:0 1 auto;min-height:0;font-weight:800;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
-.k .st{font-weight:800;font-size:.92em;background:rgba(255,255,255,.55);border-radius:3px;padding:0 2px;white-space:nowrap;overflow:hidden}
+.k.tuner{box-shadow:inset 0 0 0 2px #fff8}
+.k .n{flex:0 0 auto;font-weight:800;font-size:9px;font-size:clamp(8px,14cqw,15px);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
+.k .pic{flex:1 1 0;min-height:0;border-radius:3px;border:1px solid rgba(60,40,10,.35);background:radial-gradient(circle at 50% 40%,rgba(255,255,255,.55),rgba(255,255,255,0) 60%),repeating-linear-gradient(135deg,rgba(120,80,20,.12) 0 2px,rgba(0,0,0,0) 2px 7px),rgba(255,255,255,.25)}
+.k.spell .pic{border-color:rgba(10,70,50,.35)}.k.trap .pic{border-color:rgba(100,30,80,.35)}.k.exm .pic{border-color:rgba(60,40,120,.35)}
+.k.art .pic{background:var(--art) center/cover no-repeat,#2a1d0c}
+.k .st{flex:0 0 auto;display:flex;flex-wrap:wrap;justify-content:space-around;column-gap:3px;font-weight:800;font-size:9px;font-size:clamp(7.5px,15cqw,16px);line-height:1.15;background:rgba(255,255,255,.6);border-radius:3px;padding:0 1px;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.k .st.ty{font-size:8px;font-size:clamp(7px,12cqw,13px);justify-content:center;white-space:nowrap;overflow:hidden;letter-spacing:-.05em}
 .k .st.up{color:#0a6b2a}.k .st.dn{color:#a01818}
-.k.art{background:linear-gradient(180deg,rgba(0,0,0,.55) 0,rgba(0,0,0,0) 30%,rgba(0,0,0,0) 45%,rgba(0,0,0,.78) 100%),var(--art) center/cover no-repeat,#2a1d0c;color:#fff;text-shadow:0 1px 2px #000,0 0 3px #000}
-.k.art .lv{color:#ffd76a}
-.k.art .st{background:rgba(0,0,0,.55);color:#fff}
-.k.art .st.up{color:#7dff9e}.k.art .st.dn{color:#ff8a8a}
-#detail .dart{float:right;width:min(30%,104px);aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid #8a6a3a;margin:4px 0 4px 8px}
-.k.def{border-style:dashed}.k.def .st::before{content:"守 "}
-.k.back{background:repeating-linear-gradient(45deg,#3b4f86,#3b4f86 5px,#22305a 5px,#22305a 10px);border-color:#8ea6e8;color:#dfe7ff;justify-content:center;align-items:center;text-align:center;font-weight:700}
-.k.back.op{background:repeating-linear-gradient(45deg,#8a3434,#8a3434 5px,#561c1c 5px,#561c1c 10px);border-color:#e59a9a}
+.k .st.gc{background:#f3d27a;color:#5a3a00}
+.k.back{background:var(--back);border-color:#c9a44a;align-items:center;justify-content:center}
+.k.back::before{content:"";position:absolute;inset:3px;border:1px solid rgba(232,194,90,.55);border-radius:3px;pointer-events:none}
+.k.back .bt{font-weight:900;color:#e8c25a;font-size:9px;font-size:clamp(6px,17cqw,17px);letter-spacing:.06em;text-shadow:0 0 4px rgba(0,0,0,.8)}
 .k.can{box-shadow:0 0 0 2px #45e0ff,0 0 12px 2px rgba(69,224,255,.75);animation:glow 1.6s infinite}
 @keyframes glow{50%{box-shadow:0 0 0 2px #45e0ff,0 0 4px 1px rgba(69,224,255,.4)}}
 .k.sel{outline:3px solid #ffe066;outline-offset:1px}
 .k.joined::after{content:attr(data-j);position:absolute;right:1px;top:1px;background:#ffd23f;color:#000;font-size:.85em;font-weight:800;border-radius:3px;padding:0 2px}
+.cards .k.def .pic::after{content:"守備表示";display:block;margin:2px auto;width:max-content;font-size:9px;font-weight:800;background:rgba(0,0,0,.6);color:#fff;border-radius:3px;padding:0 3px}
 /* 手札（扇形） */
 .hand{grid-column:1/-1;position:relative;display:flex;justify-content:center;align-items:stretch;min-width:0}
-.hand .h{position:relative;width:var(--cw);flex:0 0 auto;transition:transform .15s}
+.hand .h{position:relative;width:var(--hw);flex:0 0 auto;transition:transform .15s}
 .hand .h.sel{transform:translateY(-12px);z-index:30 !important}
+/* 効果の全文（カードをタップ）と選択：横長の画面は左の列に重ね、縦長の画面は場の下に置く */
+#dock{position:absolute;top:calc(env(safe-area-inset-top) + 4px);bottom:calc(env(safe-area-inset-bottom) + 4px);left:calc(env(safe-area-inset-left) + 4px);width:var(--pw);z-index:41;display:flex;flex-direction:column;justify-content:space-between;gap:6px;pointer-events:none}
+#dock>*{pointer-events:auto;min-height:0;flex:0 1 auto}
+#dock:has(#sheet:not([hidden])) #detail{max-height:46%;flex-shrink:0}
+#detail .dart{float:right;width:min(30%,104px);aspect-ratio:1;object-fit:cover;border-radius:8px;border:1px solid #8a6a3a;margin:4px 0 4px 8px}
 /* 上の詳しい情報 */
 /* 説明と選択は左の列に寄せる（場と手札を隠さない） */
-#detail{position:absolute;top:calc(env(safe-area-inset-top) + 4px);left:calc(env(safe-area-inset-left) + 4px);width:var(--pw);max-height:calc(var(--vh) * .42);overflow:auto;z-index:41;background:rgba(10,16,32,.97);border:1px solid #5fb6ff;border-radius:10px;padding:8px 10px;box-shadow:0 6px 18px rgba(0,0,0,.6)}
-#game:not(:has(#sheet:not([hidden]))) #detail{max-height:calc(var(--vh) - 8px)}
+#detail{position:relative;overflow:auto;overscroll-behavior:contain;background:rgba(10,16,32,.97);border:1px solid #5fb6ff;border-radius:10px;padding:8px 12px 10px;box-shadow:0 6px 18px rgba(0,0,0,.6)}
 #detail[hidden]{display:none}
-#detail h3{margin:0;font-size:15px;line-height:1.25;padding-right:44px}
+#detail h3{margin:0;font-size:16px;line-height:1.3}
 #detail .ty{font-size:11px;opacity:.85;margin:2px 0}
 #detail .sv{display:flex;gap:10px;font-size:14px;font-weight:800;margin:3px 0}
 #detail .sv span small{font-size:10px;opacity:.75;font-weight:700;margin-right:2px}
-#detail pre{white-space:pre-wrap;font:inherit;font-size:12.5px;line-height:1.45;margin:4px 0 0}
-#detail .x{position:absolute;right:6px;top:6px;width:36px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08)}
+#detail .tx{font-size:14px;line-height:1.75;letter-spacing:.02em;margin:6px 0 0}
+#detail .tx p{margin:0 0 .45em;white-space:pre-wrap;overflow-wrap:anywhere}
+#detail .tx p.ef{padding-left:1.1em;text-indent:-1.1em}
+#detail .tx p.sp{height:.4em;margin:0}
+@media (min-width:1100px) and (orientation:landscape){#detail .tx{font-size:15px}}
+#detail .x{position:sticky;top:0;float:right;margin:0 -4px 2px 8px;z-index:2;background-color:#16213d !important;width:36px;height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08)}
 /* 下からのシート */
-#sheet{position:absolute;left:calc(env(safe-area-inset-left) + 4px);bottom:calc(env(safe-area-inset-bottom) + 4px);width:var(--pw);max-height:calc(var(--vh) * .56 - 6px);overflow:auto;z-index:40;
+#sheet{position:relative;overflow:auto;
   background:linear-gradient(180deg,rgba(18,28,52,.98),rgba(8,12,24,.99));border:1px solid rgba(95,182,255,.6);border-radius:12px;padding:8px 10px 10px;box-shadow:0 -6px 22px rgba(0,0,0,.6);color:#e8eefc}
-#game:not(:has(#detail:not([hidden]))) #sheet{max-height:calc(var(--vh) - 8px)}
 #sheet[hidden]{display:none}
 #sheet .ttl{text-align:center;font-size:13px;font-weight:700;color:#ffd76a;margin:0 34px 6px;line-height:1.35}
 #sheet .ttl small{display:block;color:#cfd8ee;font-weight:400;font-size:11.5px}
@@ -188,9 +202,8 @@ body.ingame #hdr{display:none}
 .yb.no{border-color:#9aa4bb;color:#dfe6f5 !important}
 .yb:disabled{opacity:.35}
 .cards{display:flex;gap:8px;overflow-x:auto;padding:6px 4px 8px;scroll-snap-type:x proximity;background:rgba(40,80,170,.25);border-radius:8px}
-.cards .pick{flex:0 0 auto;width:calc(var(--cw) * 1.25);scroll-snap-align:center;border:0;background:none;padding:0;display:flex;flex-direction:column;gap:3px;align-items:stretch}
-.cards .pick .kw{position:relative;height:calc(var(--ch) * 1.3)}
-.cards .pick .kw .k{font-size:clamp(10px,calc(var(--ch) * .21),15px)}
+.cards .pick{flex:0 0 auto;width:max(calc(var(--ch) * 1.3 * 5 / 7 + 14px),76px);scroll-snap-align:center;border:0;background:none;padding:0;display:flex;flex-direction:column;gap:3px;align-items:stretch}
+.cards .pick .kw{position:relative;height:calc(var(--ch) * 1.3);width:calc(var(--ch) * 1.3 * 5 / 7);align-self:center}
 .cards .pick .lbl{font-size:10.5px;line-height:1.25;color:#dfe6f5;text-align:center;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .cards .pick.on .k{outline:3px solid #c9f24a;outline-offset:1px}
 .cards .pick.on .lbl{color:#c9f24a;font-weight:700}
@@ -239,18 +252,19 @@ body.ingame #hdr{display:none}
 #rot button{margin-left:auto;min-height:36px;border-radius:8px;border:1px solid #9aa4bb;background:none;color:#fff;padding:0 10px}
 /* 縦向き：左右の列を上下の帯にする */
 @media (orientation:portrait){
-  #game{--sl:0px;--sr:0px;--sw:0px;--ch:clamp(38px,calc((var(--vh) - 200px - var(--band)) / 4.59),90px);--cw:min(calc(var(--ch) * 1.3),calc((var(--vw) - 30px) / 7.3));grid-template-columns:1fr;grid-template-rows:auto 1fr auto}
+  #game{--sl:0px;--sr:0px;--sw:0px;--ch:min(clamp(38px,calc((var(--vh) - 200px) / 5.52),90px),calc((var(--vw) - 30px) / 7.3));--cw:var(--ch);grid-template-columns:1fr;grid-template-rows:auto auto minmax(0,1fr) auto}
   .colR{padding-top:4px}.colL .rb.sm{align-self:center}
   #banner{display:none}
   .colR{grid-row:1;flex-direction:row;padding:4px 6px;justify-content:space-between}
-  .colL{grid-row:3;flex-direction:row;padding:4px 6px}
+  .colL{grid-row:4;flex-direction:row;padding:4px 6px}
+  #dock{grid-row:3;position:relative;inset:auto;width:auto;margin:0 4px;justify-content:flex-start;z-index:41}
+  #dock:has(#sheet:not([hidden])) #detail{max-height:42%}
   .field{grid-row:2}
   .rbtns{flex-direction:row;margin:0}
   .who{width:auto;flex:1}
   #ticker{display:none}
   .phase{width:58px;height:58px;font-size:11px}
   .rb{width:44px;height:44px}
-  #detail,#sheet{width:calc(100vw - 8px);max-width:none;left:50%;transform:translateX(-50%)}
   body.ingame.nohint #rot{display:none !important}
   body.ingame #rot{display:flex}
 }
@@ -260,8 +274,7 @@ body.ingame #hdr{display:none}
 #play .pb{display:flex;gap:12px;align-items:center;background:rgba(8,12,24,.96);border:2px solid #ff6b6b;border-radius:12px;padding:10px 14px;max-width:min(480px,92%);box-shadow:0 8px 24px rgba(0,0,0,.6);animation:pin .18s ease-out}
 #play .pb.me{border-color:#6fa8ff}#play .pb.res{border-color:#ffd76a}
 #play .pb.turn .tx{color:#ffd76a}
-#play .pk{position:relative;flex:0 0 auto;width:calc(var(--cw) * 1.05);height:calc(var(--ch) * 1.15)}
-#play .pk .k{font-size:clamp(10px,calc(var(--ch) * .21),15px)}
+#play .pk{position:relative;flex:0 0 auto;width:calc(var(--ch) * 1.4 * 5 / 7);height:calc(var(--ch) * 1.4)}
 #play .pw{font-size:11px;font-weight:800;color:#ff8f8f;margin-bottom:2px}
 #play .pb.me .pw{color:#9cc3ff}#play .pb.res .pw{color:#ffd76a}
 #play .tx{font-size:15px;font-weight:700;line-height:1.4;color:#fff}
@@ -281,7 +294,7 @@ body.ingame #hdr{display:none}
 .sndrow{display:flex;gap:8px;margin-top:8px}
 .sndt{flex:1;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--sub);font-weight:700;font-size:14px}
 .sndt.on{border-color:#5fb6ff;color:#fff;background:#1d4f8f}
-.k .st.gc{background:#f3d27a;color:#5a3a00}
+
 .pile.can{box-shadow:0 0 0 2px #45e0ff,0 0 10px rgba(69,224,255,.6)}
 
 </style>
@@ -344,8 +357,10 @@ body.ingame #hdr{display:none}
       <button class="rb" id="bSnd"><b>♪</b>音</button>
     </div>
   </div>
-  <div id="detail" hidden></div>
-  <div id="sheet" hidden></div>
+  <div id="dock">
+    <div id="detail" hidden></div>
+    <div id="sheet" hidden></div>
+  </div>
   <div id="phmenu" hidden></div>
   <div id="play" hidden></div>
 </div>
@@ -712,31 +727,33 @@ const ART={
   HN02:'art/HN02-1.webp',HN03:'art/HN03-1.webp',HN04:'art/HN04-1.webp',
   HN05:'art/HN05-1.webp',HN06:'art/HN06-1.webp',HN07:'art/HN07-1.webp',
 };
+function cardBack(o={},c=null){
+  // 裏側：カード共通の裏面（自分のカードはタップで中身を確かめられる）
+  const at=c&&c.uid!=null?` data-u="${c.uid}" data-c="${esc(c.cid)}"`:'';
+  return `<div class="k back${o.can?' can':''}${o.sel?' sel':''}${c&&c.pos==='DEF'?' def':''}"${at}><span class="bt">TITAN</span></div>`;
+}
 function cardFace(c,o={}){
   if(!c)return '';
-  if(c.hidden)return `<div class="k back${o.op?' op':''}">${o.st?'伏せ':'裏側'}</div>`;
+  if(c.hidden)return cardBack(o,{pos:c.pos});
   const t=TX[c.cid]||{};const kd=c.k||t.k;
+  if(kd==='monster'?c.up===false:(c.set&&!o.open))return cardBack(o,c);
   let cls='k';
   if(kd==='spell')cls+=' spell';else if(kd==='trap')cls+=' trap';else if(c.ex||t.ex)cls+=' exm';
   if(c.tuner||t.tuner)cls+=' tuner';
   if(c.pos==='DEF')cls+=' def';
   if(o.can)cls+=' can';if(o.sel)cls+=' sel';
   const art=ART[c.cid];if(art)cls+=' art';
-  let top='',st='',stc='';
+  let st='';
   if(kd==='monster'){
-    const lv=c.v?c.v.LV:(c.lv??t.lv);
-    top=`<span class="lv">★${lv}${c.up===false?'　裏':''}</span>`;
     const a=c.v?c.v.ATK:(c.a??t.a),d=c.v?c.v.DEF:(c.df??t.df);
-    st=`${a}/${d}`;
-    if(c.v){const ba=(c.a??t.a)+(c.df??t.df),nw=a+d;stc=nw>ba?'up':nw<ba?'dn':''}
-  }else{
-    top=`<span class="lv">${esc(kindJa({k:kd,s:c.s||t.s}))}</span>`;
-    if(c.set)st='伏せ';
-    if(c.gc!=null){st=`ギア${c.gc}`;stc='gc'}
-  }
-  return `<div class="${cls}" data-u="${c.uid}" data-c="${esc(c.cid)}"${art?` style="--art:url('${art}')"`:''}>${top}<span class="n">${esc(short(c.n||t.n))}</span>${st?`<span class="st ${stc}">${st}</span>`:''}</div>`;
+    let stc='';
+    if(c.v){const ba=(c.a??t.a)+(c.df??t.df),nw=a+d;stc=nw>ba?' up':nw<ba?' dn':''}
+    st=`<span class="st${stc}"><b>${a}</b><b>${d}</b></span>`;
+  }else if(c.gc!=null)st=`<span class="st gc">ギア${c.gc}</span>`;
+  else st=`<span class="st ty">${esc(kindJa({k:kd,s:c.s||t.s,ds:c.ds||t.ds}))}</span>`;
+  return `<div class="${cls}" data-u="${c.uid}" data-c="${esc(c.cid)}"${art?` style="--art:url('${art}')"`:''}><span class="n">${esc(short(c.n||t.n))}</span><span class="pic"></span>${st}</div>`;
 }
-function slotH(c,cls,o={}){return `<div class="slot ${cls}"${o.l?` data-l="${o.l}"`:''}>${c?cardFace(c,o):''}</div>`}
+function slotH(c,cls,o={}){return `<div class="slot ${cls}${c?' full':''}"${o.l?` data-l="${o.l}"`:''}>${c?cardFace(c,o):''}</div>`}
 function flags(c,can,tg){return c&&!c.hidden?{can:can.has(c.uid)||tg.has(c.uid),sel:selU==c.uid}:{}}
 
 // ---- 盤面
@@ -750,12 +767,12 @@ function render(){
   // 1: 相手の手札
   // 2: 相手の魔法・罠
   h+=`<div class="pile"><span>EXデッキ</span><span class="cnt">${op.extra}</span></div>`;
-  h+=stOf(op).map(c=>slotH(c,'op',{...flags(c,can,tg),op:1,st:1})).join('');
+  h+=stOf(op).map(c=>slotH(c,'op str',{...flags(c,can,tg),op:1,st:1})).join('');
   h+=`<div class="pile deck op"><span>山札</span><span class="cnt">${op.deck}</span></div>`;
   // 3: 相手のモンスター
   h+=`<div class="pile"><button data-list="op-gy">墓地 ${op.gy.length}</button><button data-list="op-tri">凱旋 ${op.tri.length}</button>${op.ban.length?`<button data-list="op-ban">除外 ${op.ban.length}</button>`:''}</div>`;
-  h+=mzOf(op).map(c=>slotH(c,'op',{...flags(c,can,tg),op:1})).join('');
-  h+=slotH(op.fz,'ex op',{l:'フィールド',...flags(op.fz,can,tg)});
+  h+=mzOf(op).map(c=>slotH(c,'op mzr',{...flags(c,can,tg),op:1})).join('');
+  h+=slotH(op.fz,'ex op mzr',{l:'フィールド',...flags(op.fz,can,tg)});
   // 4: 真ん中の帯（EXゾーンと点の一本線。左へ相手、右へ自分）
   let tk='';
   const tok=(n,side)=>{
@@ -766,20 +783,20 @@ function render(){
   for(let n=3;n>=1;n--)tk+=tok(n,'op');
   tk+=`<div class="tk zero${op.pos===0||me.pos===0?' on':''}">0${op.pos===0?'<b class="pc op">▼</b>':''}${me.pos===0?'<b class="pc me">▲</b>':''}</div>`;
   for(let n=1;n<=3;n++)tk+=tok(n,'me');
-  h+=`<div class="band">${slotH(op.ez,'ex op',{l:'CPU EX',...flags(op.ez,can,tg),op:1})}<div class="track"><div class="tlab"><span class="op">◀ CPUの点 ${op.pos}/3</span>${S.sd?'<span class="sd">サドンデス：次に1点取った方の勝ち</span>':''}<span class="me">あなたの点 ${me.pos}/3 ▶</span></div><div class="line">${tk}</div></div>${slotH(me.ez,'ex',{l:'EX',...flags(me.ez,can,tg)})}</div>`;
+  h+=`<div class="band">${slotH(op.ez,'ex op bz',{l:'CPU EX',...flags(op.ez,can,tg),op:1})}<div class="track"><div class="tlab"><span class="op">◀ CPUの点 ${op.pos}/3</span>${S.sd?'<span class="sd">サドンデス：次に1点取った方の勝ち</span>':''}<span class="me">あなたの点 ${me.pos}/3 ▶</span></div><div class="line">${tk}</div></div>${slotH(me.ez,'ex bz',{l:'EX',...flags(me.ez,can,tg)})}</div>`;
   // 5: 自分のモンスター
-  h+=slotH(me.fz,'ex',{l:'フィールド',...flags(me.fz,can,tg)});
-  h+=mzOf(me).map(c=>slotH(c,'me',flags(c,can,tg))).join('');
+  h+=slotH(me.fz,'ex mzr',{l:'フィールド',...flags(me.fz,can,tg)});
+  h+=mzOf(me).map(c=>slotH(c,'me mzr',flags(c,can,tg))).join('');
   h+=`<div class="pile${has(me.gy)?' can':''}"><button data-list="me-gy">墓地 ${me.gy.length}</button><button data-list="me-tri">凱旋 ${me.tri.length}</button>${me.ban.length?`<button data-list="me-ban">除外 ${me.ban.length}</button>`:''}</div>`;
   // 6: 自分の魔法・罠
   h+=`<div class="pile${has(me.extra)?' can':''}"><button data-list="me-ex">EXデッキ</button><span class="cnt">${me.extra.length}</span></div>`;
-  h+=stOf(me).map(c=>slotH(c,'me',flags(c,can,tg))).join('');
+  h+=stOf(me).map(c=>slotH(c,'me str',flags(c,can,tg))).join('');
   h+=`<div class="pile deck"><span>山札</span><span class="cnt">${me.deck}</span></div>`;
   // 7: 手札（扇形）
   const n=me.hand.length;
   h+=`<div class="hand">${me.hand.map((c,i)=>{
     const f=flags(c,can,tg);
-    return `<div class="h${f.sel?' sel':''}" style="margin-left:${i?`min(4px,calc((100% - ${n} * var(--cw)) / ${n-1}))`:'0'};z-index:${i+1}">${cardFace(c,f)}</div>`}).join('')}</div>`;
+    return `<div class="h${f.sel?' sel':''}" style="margin-left:${i?`min(4px,calc((100% - ${n} * var(--hw)) / ${n-1}))`:'0'};z-index:${i+1}">${cardFace(c,f)}</div>`}).join('')}</div>`;
   $('#field').innerHTML=h;
   // 情報
   $('#opinfo').innerHTML=`<div class="nm">CPU・${esc(cur.names.opp)}</div><div class="pt">${op.pos}<small>/3</small></div><div class="sub">点・手札${op.hand}・サイド${op.side??0}${op.lock?'・魔法不可':''}</div>`;
@@ -826,9 +843,11 @@ function showDetail(cid,uid,keep){
     if(v&&(v.LV!==t.lv||v.ATK!==t.a||v.DEF!==t.df))sv+=`<div class="ty">元の値：レベル${t.lv}・攻撃力${t.a}・守備力${t.df}</div>`;
   }
   const pos=live&&live.pos?`・${live.up===false?'裏側':''}${live.pos==='ATK'?'攻撃表示':'守備表示'}`:'';
-  $('#detail').innerHTML=`<button class="x" id="dclose">✕</button><h3>${esc(t.n)}</h3><div class="ty">【${esc(kindJa(t))}】${pos}</div>${sv}${ART[cid]?`<img class="dart" src="${ART[cid]}" alt="">`:''}<pre>${esc(t.text)}</pre>`;
+  $('#detail').innerHTML=`<button class="x" id="dclose">✕</button><h3>${esc(t.n)}</h3><div class="ty">【${esc(kindJa(t))}】${pos}</div>${sv}${ART[cid]?`<img class="dart" src="${ART[cid]}" alt="">`:''}<div class="tx">${fxText(t.text)}</div>`;
+  $('#detail').scrollTop=0;
   $('#detail').hidden=false;
 }
+function fxText(s){return String(s||'').split('\n').map(l=>l.trim()?`<p${/^[①-⑳]/.test(l)?' class="ef"':''}>${esc(l)}</p>`:'<p class="sp"></p>').join('')}
 function hideDetail(){$('#detail').hidden=true;renderBanner()}
 
 // ---- 下からのシート
@@ -860,7 +879,7 @@ function renderSheet(){
   if(q.kind==='decl'){h+=declHTML(q)}
   else if(q.kind==='window'){
     const os=q.options.filter(o=>o.k!=='pass');
-    h+=`<div class="ttl">参加宣言の後です。カードの効果を発動しますか？<small>カードをタップすると説明が上に出ます</small></div>`;
+    h+=`<div class="ttl">参加宣言の後です。カードの効果を発動しますか？<small>カードをタップすると説明が出ます</small></div>`;
     if(q.cmp)h+=`<details><summary class="note">いまの比較を見る（相手の効果を含む）</summary>${cmpTable(q.cmp)}</details>`;
     h+=`<div class="cards">${os.map(o=>pickTile(o,winSel===o.k,winLabel(o))).join('')}</div>`;
     h+=`<div class="bar2"><button class="yb no" data-k="pass">キャンセル</button><button class="yb" id="wingo" ${winSel?'':'disabled'}>効果発動</button></div>`;
@@ -891,7 +910,7 @@ function renderSheet(){
     const arr={gy:p.gy,tri:p.tri,ban:p.ban,ex:p.extra}[k]||[];
     const title={gy:'墓地',tri:'凱旋',ban:'除外',ex:'EXデッキ'}[k];
     const can=canSet();
-    h+=`<div class="ttl">${w==='me'?'あなた':'CPU'}の${title}（${arr.length}枚）<small>カードをタップすると説明が上に出ます</small></div>`;
+    h+=`<div class="ttl">${w==='me'?'あなた':'CPU'}の${title}（${arr.length}枚）<small>カードをタップすると説明が出ます</small></div>`;
     h+=arr.length?`<div class="cards">${arr.map(c=>`<button class="pick${selU==c.uid?' on':''}" data-lu="${c.uid}"><div class="kw">${cardFace(c,{can:can.has(c.uid)})}</div></button>`).join('')}</div>`:'<div class="note" style="text-align:center">なし</div>';
     const os=selU!=null?optsFor(selU):[];
     if(os.length)h+=`<div class="acts" style="margin-top:6px">${os.map(o=>`<button class="opt${o.t.startsWith('EX')?' ex':''}" data-k="${esc(o.k)}">${esc(o.t)}</button>`).join('')}</div>`;
@@ -972,7 +991,7 @@ function showEnd(){
   showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>${devBtn()}`,'end',true);
 }
 // ---- 開発モード（報告用にコピー）
-const APPVER='2026-12-22c';
+const APPVER='2026-12-22d';
 const DEV={get(){try{return localStorage.getItem('titan-dev')==='1'}catch(e){return false}},set(v){try{localStorage.setItem('titan-dev',v?'1':'0')}catch(e){}}};
 {const m=location.search.match(/[?&]dev=([01])/);if(m)DEV.set(m[1]==='1')}
 function refreshDev(){document.body.classList.toggle('dev',DEV.get())}
