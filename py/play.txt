@@ -15,7 +15,7 @@ import gear  # 歯車 第3版（engine・ext の関数を差し替えるので�
 import pool3  # noqa  剣豪・忍者
 import keystone  # 要カード（engine・ext の関数を差し替えるので、下の from import より先に読む）
 import mori  # 森（基本セット）：EXの出し方（根を張った森）で engine.main_step を包む
-from engine import Card, GameOver, IX, ITEMS, pref_pos, battle_atk, magatama, mval
+from engine import Card, GameOver, IX, ITEMS, pref_pos, mval
 from ext2 import PoolGame as ThemeGame
 from ext import cond_ok, trib_need, lv_fits, match, tval, act_useful, cmp_ex_options
 from cards import DECKS, CardDef
@@ -371,15 +371,14 @@ class PlayGame(ThemeGame):
                 self.E(i, "歯車の好景気の②で、ドローフェイズをスキップした", 'bad')
             else:
                 self.draw(p, self.opts['whatif_draw_per_turn'], mandatory=True)
-        self.phase = 'メイン1'
+            self.phase = 'スタンバイ'
+        # v1.3：ドロー → スタンバイ → メイン → 進撃 → チェック → エンド（メイン2・バトルなし）
+        self.phase = 'メイン'
         engine.ai_main(self, p, 1, skip)
+        engine.ai_main(self, p, 2, skip)     # CPUのメインの後半（人は何もしない）
         if not skip:
-            self.phase = 'バトル'
-            engine.ai_battle(self, p)
             self.phase = '進撃'
-            self.advance_phase(i)
-            self.phase = 'メイン2'
-            engine.ai_main(self, p, 2, False)
+            self.advance_phase(i)        # 比較からはチェックフェイズ（window の終わりで切り替える）
         self.phase = 'エンド'
         gear.boom_end(self, p)
         self.end_phase_expiry()
@@ -400,25 +399,17 @@ class PlayGame(ThemeGame):
     def advance_phase(self, tpi):
         self.last_cmp = None
         tri = [len(q.triumph) for q in self.P]
-        pos = [q.pos for q in self.P]
-        try:
-            ThemeGame.advance_phase(self, tpi)
-        except GameOver:
-            # 比較で3点に届いて勝負が決まったときも、点の動きを記録に残す（比較の結果の表示に使う）
-            self.after_adv(pos)
-            raise
+        ThemeGame.advance_phase(self, tpi)
         for q in self.P:
             for c in q.triumph[tri[q.idx]:]:
                 self.E(q.idx, f"{nm(c)} が勝って凱旋（場から離れた）", 'good', c)
-        self.after_adv(pos)
 
-    def after_adv(self, pos):
-        for q in self.P:
-            if q.pos != pos[q.idx]:
-                if getattr(self, 'sudden', None) is not None and min(pos) >= engine.WIN_POS:
-                    self.E(q.idx, f"{q.pos - pos[q.idx]}点取った（サドンデス）", 'titan')
-                else:
-                    self.E(q.idx, f"{q.pos - pos[q.idx]}点取った（{min(q.pos, 3)}/3）", 'titan')
+    def on_titan(self, q, n):
+        # 進軍した時点で記録する（このあと勝敗の判定、決まらなければ進まれた側がサイドを取る）
+        if getattr(self, 'sudden', None) is not None:
+            self.E(q.idx, f"{n}点取った（サドンデス）", 'titan')
+        else:
+            self.E(q.idx, f"{n}点取った（{min(q.pos, 3)}/3）", 'titan')
 
     def check_win(self):
         try:
@@ -430,6 +421,46 @@ class PlayGame(ThemeGame):
         ThemeGame.on_sudden(self, again)
         self.E(-1, 'また両者が同時に進んだので、サドンデスを続けます' if again else
                '両者が同時に3点に届きました。サドンデス：次に1点でも取った方の勝ち', 'titan')
+
+    # ---------------------------------------------------------- v1.3 サイド
+    def pick_side(self, p):
+        if p.idx != HUMAN or len(p.side) <= 1:
+            return 0
+        ch = ask('pick', f"CPUのタイタンが進みました。サイドから1枚を手札に加えます（裏向きなので中身は分かりません。ドローではありません）",
+                 [(str(k), f"サイドの{k + 1}枚目") for k in range(len(p.side))], side=1)
+        return int(ch)
+
+    def on_side_taken(self, p, x):
+        if p.idx == HUMAN:
+            self.E(p.idx, f"サイドから {nm(x)} を手札に加えた（残り{len(p.side)}枚）", 'good', x)
+        else:
+            self.E(p.idx, f"サイドから1枚を手札に加えた（残り{len(p.side)}枚）")
+
+    # ---------------------------------------------------------- v1.3 宣言での表示形式の変更
+    def set_decl(self, p, dcl):
+        # 比較に参加できないカード（要など）の表示形式：人が宣言の画面で選んだもの
+        npos = getattr(self, '_np_pos', None) or {}
+        self._np_pos = None
+        for m in dcl[0]:
+            code = npos.get(m.uid)
+            if code is not None:
+                if code != '-' and not m.face_up and keystone.dup(p, m):
+                    continue    # 同じ名前の要がもう表側でいる：表にできない
+                self.change_pos_decl(p, m, code != '-', 'ATK' if code == 'pA' else 'DEF')
+        ThemeGame.set_decl(self, p, dcl)
+        log_decl(self, p, dcl)
+
+    def on_equip_lost(self, m, e):
+        self.E(e.owner, f"{nm(m)} が裏側になったので、装備していた {nm(e)} は墓地へ送られた", 'bad', e)
+
+    def on_decl_change(self, p, m, old):
+        ThemeGame.on_decl_change(self, p, m, old)
+        if not m.face_up:
+            self.E(p.idx, f"{nm(m)} を裏側守備表示にした（休ませる・参加しない）")
+        elif not old[0]:
+            self.E(p.idx, f"裏側のモンスターを表にした（リバース）：{nm(m)}（{'表側攻撃表示' if m.pos == 'ATK' else '表側守備表示'}）", '', m)
+        else:
+            self.E(p.idx, f"{nm(m)} を{'攻撃' if m.pos == 'ATK' else '守備'}表示にした（宣言）", '', m)
 
     # 比較の記録（エンジンの L('compare', ...) を受ける）
     def cmp_signs(self, tpi):
@@ -469,6 +500,7 @@ class PlayGame(ThemeGame):
                 else:
                     self.E(1 - p.idx, f"カウンターファーストで {nm(best[0])} を無効にした", 'spell')
             k += 1
+        self.phase = 'チェック'       # v1.3：比較・進軍・勝敗別処理はチェックフェイズ
         self.last_cmp = self.cmp_view(tpi)
         self.E(-1, '', 'cmp')
         self.ev[-1]['cmp'] = self.last_cmp
@@ -496,6 +528,7 @@ class PlayGame(ThemeGame):
         return s if short else f"{nm(card)}：{s}"
 
     def cmp_view(self, tpi):
+        self.sync_decl()
         sums = [[0, 0, 0], [0, 0, 0]]
         rows = [[], []]
         for (o_, it, v) in self.ghosts:
@@ -1002,7 +1035,6 @@ def human_do(g, p, act):
 
 
 _orig_ai_main = engine.ai_main
-_orig_ai_battle = engine.ai_battle
 _orig_choose_first = engine.choose_first
 _orig_choose_response = engine.choose_response
 
@@ -1010,10 +1042,12 @@ _orig_choose_response = engine.choose_response
 def ai_main_hook(g, p, phase, first_turn):
     if p.idx != HUMAN:
         return cpu_main(g, p, phase, first_turn)
+    if phase != 1:
+        return      # v1.3：メインフェイズは1つだけ（後半はCPUの考え方の区切り）
     for _ in range(60):
         acts = human_main_actions(g, p, phase, first_turn)
         opts = [('end', 'メインフェイズを終える')] + [(str(i), lab, a[1].uid, a[1].d.cid) for i, (lab, a) in enumerate(acts)]
-        ch = ask('main', f"メインフェイズ{phase}：何をしますか？", opts, phase=phase)
+        ch = ask('main', "メインフェイズ：何をしますか？", opts, phase=phase)
         if ch == 'end':
             break
         human_do(g, p, acts[int(ch)][1])
@@ -1059,134 +1093,33 @@ def main_step_hook(g, p, phase):
 engine.main_step = main_step_hook
 
 
-def battle_hook(g, p):
-    if p.idx != HUMAN:
-        return cpu_battle(g, p)
-    o = g.P[1 - p.idx]
-    turn = g.turn
-    for _ in range(12):
-        attackers = [m for m in p.monsters() if m.face_up and m.pos == 'ATK' and m.no_atk_turn != turn
-                     and m.atk_turn != turn]
-        opts = [('end', 'バトルを終える（攻撃しない）')]
-        acts = []
-        for a in attackers:
-            for t in keystone.targets(g, o):
-                tv = f"攻{battle_atk(t)}" if (t.pos == 'ATK' and t.face_up) else (f"守{t.d.df}" if t.face_up else '裏側守備')
-                acts.append((a, t))
-                opts.append((str(len(acts) - 1), f"{nm(a)}（攻{battle_atk(a)}）で {nm(t) if t.face_up else '裏側のモンスター'}（{tv}）を攻撃", a.uid, a.d.cid, t.uid))
-            if not o.monsters() or a.d.eff.get('direct_attack'):
-                acts.append((a, None))
-                opts.append((str(len(acts) - 1), f"{nm(a)} で直接攻撃", a.uid, a.d.cid))
-        if not acts:
-            return
-        ch = ask('battle', 'バトルフェイズ：攻撃しますか？', opts)
-        if ch == 'end':
-            return
-        a, t = acts[int(ch)]
-        resolve_attack(g, p, a, t)
-
-
-def resolve_attack(g, p, a, t):
-    g.in_battle = True      # 要カードの「戦闘で破壊される場合」の判定用
-    try:
-        return _resolve_attack(g, p, a, t)
-    finally:
-        g.in_battle = False
-
-
-def _resolve_attack(g, p, a, t):
-    """engine.ai_battle の1回の攻撃の処理をそのまま切り出したもの"""
-    o = g.P[1 - p.idx]
-    turn = g.turn
-    if t is None:
-        a.atk_turn = turn
-        g.E(p.idx, f"{nm(a)} で直接攻撃（ダメージはなし）", 'battle', a)
-        if a.d.eff.get('on_direct_search') and ('ef', a.d.cid) not in p.opt:
-            cand = [x for x in p.deck if x.d.family]
-            if cand:
-                p.opt.add(('ef', a.d.cid))
-                x = max(cand, key=lambda y: engine.hand_value(g, p, y) + (1 if y.d.cid not in {h.d.cid for h in p.hand} else 0))
-                p.deck.remove(x); p.hand.append(x); g.shuffle(p)
-                g.E(p.idx, f"{nm(x)} を手札に加えた")
-        magatama(g, p, a)
-        return
-    a.atk_turn = turn
-    magatama(g, p, a)
-    if not t.face_up:
-        t.face_up = True
-    av = battle_atk(a)
-    g.E(p.idx, f"{nm(a)}（攻{av}）が {nm(t)}（{'攻' + str(battle_atk(t)) if t.pos == 'ATK' else '守' + str(t.d.df)}）を攻撃", 'battle', a)
-    dead = []
-    if t.pos == 'ATK':
-        tv = battle_atk(t)
-        if av > tv:
-            dead = [t]
-        elif av == tv:
-            dead = [t, a]
-        else:
-            dead = [a]
-    elif av > t.d.df:
-        dead = [t]
-    if not dead:
-        g.E(p.idx, "どちらも破壊されない")
-    owners = set()
-    for d in dead:
-        own = g.destroy(d)
-        g.stats['battle_kills'][1 - d.owner] += 1
-        if own is not None:
-            owners.add(own)
-    if a.d.eff.get('golem') and t in dead and a not in dead and ('golem2', a.d.cid) not in p.opt:
-        tg = [m for m in o.monsters() if m.d.atk <= t.d.atk]
-        if tg:
-            p.opt.add(('golem2', a.d.cid))
-            x = max(tg, key=mval)
-            own = g.destroy(x)
-            if own is not None:
-                owners.add(own)
-            g.use(p.idx, 'golem2')
-    for pi in (1 - g.tp, g.tp):
-        if pi in owners:
-            g.trig_destroyed(g.P[pi])
-
-
-def cpu_battle(g, p):
-    """engine.ai_battle と同じ判断。記録のため resolve_attack で処理する"""
-    o = g.P[1 - p.idx]
-    turn = g.turn
-    attackers = sorted([m for m in p.monsters() if m.face_up and m.pos == 'ATK' and m.no_atk_turn != turn],
-                       key=lambda m: -battle_atk(m))
-    for a in attackers:
-        if a not in p.monsters():
-            continue
-        best, bestg = None, 0.0
-        for t in keystone.targets(g, o):
-            av = battle_atk(a)
-            if t.pos == 'ATK' and t.face_up:
-                tv = battle_atk(t)
-                if av > tv:
-                    gval = mval(t)
-                elif av == tv:
-                    gval = mval(t) - mval(a)
-                else:
-                    gval = -1
-            else:
-                gval = mval(t) if av > t.d.df else -1
-            if gval > bestg:
-                best, bestg = t, gval
-        if best is None:
-            if not o.monsters() or a.d.eff.get('direct_attack'):
-                resolve_attack(g, p, a, None)
-            continue
-        resolve_attack(g, p, a, best)
-
-
 # ---------------------------------------------------------------- 参加宣言
-def decl_view(g, p, ms):
-    return [dict(uid=m.uid, n=nm(m), pos=m.pos, items=list(g.legal_items(m)),
-                 v={it: g.item_value(m, it) for it in ITEMS}) for m in ms]
+def decl_view(g, p, ms, choices):
+    """v1.3：1体ずつ、今の表示形式と、宣言で選べる表示形式（それぞれの数値つき）"""
+    out = []
+    for m, ch in zip(ms, choices):
+        nop = not g.decl_items(m)
+        if nop:
+            # 比較に参加できないカードも表示形式は変えられる（参加はしない）。'pA'/'pD'＝表側攻撃・表側守備、'-'＝裏側守備
+            cur = ('pA' if m.pos == 'ATK' else 'pD') if m.face_up else '-'
+            items = [] if (not m.face_up and keystone.dup(p, m)) else ['pA', 'pD']
+        else:
+            cur = ('ATK' if m.pos == 'ATK' else 'DEF') if m.face_up else '-'
+            items = [it for it in ch if it]
+        out.append(dict(uid=m.uid, n=nm(m), pos=m.pos, up=m.face_up, cur=cur, items=items, nopart=nop,
+                        v={it: g.hyp_value(m, it) for it in ITEMS}))
+    return out
 
 
 def human_decl(g, me, op, first):
+    g._decl_cap = False     # 人の宣言は全部の組み合わせから選べる
+    try:
+        return _human_decl(g, me, op, first)
+    finally:
+        g._decl_cap = True
+
+
+def _human_decl(g, me, op, first):
     if first:
         ms, decls, S, Vv = g.enum_options(me, False, me.prm)
         oppv = None
@@ -1195,7 +1128,8 @@ def human_decl(g, me, op, first):
         rs = g.first_slots(op.idx)
         fb = g.gk_slots(op.idx)
         ms, decls, S, Vv = g.enum_options(me, False, me.prm, restrict=rs, forbid=fb)
-        rows = [dict(n=nm(c), it=it, v=g.item_value(c, it)) for uid, (c, it, act) in g.decl.items() if c.owner == op.idx]
+        rows = [dict(n=nm(c), it=it, v=g.item_value(c, it)) for uid, (c, it, act) in g.decl.items()
+                if c.owner == op.idx and g.valid_part(c, act)]
         oppv = rows
         notes = []
         for x in rs:
@@ -1206,17 +1140,30 @@ def human_decl(g, me, op, first):
     if not ms:
         return (ms, ())
     valid = ['|'.join(it or '-' for it in d) for d in decls]
-    ch = ask('decl', '進撃フェイズ：参加するモンスターと項目を選んでください', [],
-             mons=decl_view(g, me, ms), valid=valid, opp=oppv, note=note, my_pos=me.pos, op_pos=op.pos)
-    if ch not in valid:
+    choices = [sorted({d[j] for d in decls}, key=lambda x: (x is not None, x or '')) for j in range(len(ms))]
+    note = '表側攻撃表示は攻撃力、表側守備表示は守備力で参加します。裏側守備表示は参加しません（表示形式は1体1回まで変えられます）。' + note
+    ch = ask('decl', '進撃フェイズ：表示形式を決めて参加を宣言してください', [],
+             mons=decl_view(g, me, ms, choices), valid=valid, opp=oppv, note=note, my_pos=me.pos, op_pos=op.pos)
+    parts = ch.split('|')
+    if len(parts) != len(ms):
         raise ValueError('宣言が合わない')
-    d = tuple(None if x == '-' else x for x in ch.split('|'))
+    npos = {}
+    for j, m in enumerate(ms):
+        if not g.decl_items(m):
+            code = parts[j] if parts[j] in ('pA', 'pD', '-') else '-'
+            if code != '-' or m.face_up:
+                npos[m.uid] = code
+            parts[j] = '-'
+    if '|'.join(parts) not in valid:
+        raise ValueError('宣言が合わない')
+    g._np_pos = npos
+    d = tuple(None if x == '-' else x for x in parts)
     return (ms, d)
 
 
 def log_decl(g, p, dcl):
     ms, d = dcl
-    parts = [f"{nm(m)}→{ITEM_JA[it]}{g.item_value(m, it)}" for m, it in zip(ms, d) if it]
+    parts = [f"{nm(m)}→{ITEM_JA[it]}{g.item_value(m, it)}" for m, it in zip(ms, d) if it and m.uid in g.decl]
     g.E(p.idx, '参加宣言：' + ('、'.join(parts) if parts else '参加なし'), 'decl')
 
 
@@ -1225,7 +1172,6 @@ def choose_first_hook(g, me, op):
         r = human_decl(g, me, op, True)
     else:
         r = _orig_choose_first(g, me, op)
-    log_decl(g, me, r)
     return r
 
 
@@ -1234,25 +1180,12 @@ def choose_response_hook(g, me, op):
         r = human_decl(g, me, op, False)
     else:
         r = _orig_choose_response(g, me, op)
-    log_decl(g, me, r)
     return r
 
 
 engine.ai_main = ai_main_hook
-engine.ai_battle = battle_hook
 engine.choose_first = choose_first_hook
 engine.choose_response = choose_response_hook
-
-
-def battle_gear(g, p):
-    gear.CUR['p'] = p.idx     # 中速歯車ドライブ④（攻撃するときだけ+1000）
-    try:
-        return battle_hook(g, p)
-    finally:
-        gear.CUR['p'] = None
-
-
-engine.ai_battle = battle_gear
 
 
 # ====================================================================== デッキ
@@ -1368,7 +1301,6 @@ def mview(g, m, viewer):
     r.update(pos=m.pos, up=m.face_up)
     if not hide:
         r['v'] = {it: g.item_value(m, it) for it in ITEMS}
-        r['ba'] = battle_atk(m)
     return r
 
 
@@ -1394,7 +1326,7 @@ def state(g, viewer=HUMAN):
             st=[st_view(g, s, mine, q) for s in q.st] + [dict(cview(g, s, hide=not mine), set=True) for s in getattr(q, 'sset', ())],
             fz=cview(g, q.fz) if q.fz else None,
             gy=[cview(g, c) for c in q.gy], ban=[cview(g, c) for c in q.ban],
-            tri=[cview(g, c) for c in q.triumph],
+            tri=[cview(g, c) for c in q.triumph], side=len(q.side),
             lock=q.lock_until >= g.turn))
     return out
 
@@ -1426,11 +1358,13 @@ def run(seed, choices, mydeck='seiza', opp='first', first=None, snap_from=None):
         first = seed % 2
     g = PlayGame(mine, od, 'smart', 'smart', seed=seed, opts=dict(oopts), first=first)
     g.snap_from = snap_from
-    g.E(-1, f"{'あなた' if first == HUMAN else 'CPU'}の先攻です（先攻1ターン目はドロー・バトル・進撃なし）", 'turn')
+    g.E(-1, f"{'あなた' if first == HUMAN else 'CPU'}の先攻です（先攻1ターン目はドロー・進撃・チェックなし）", 'turn')
     q = None
     result = None
     for p in g.P:
         g.draw(p, g.opts['start_hand'], mandatory=False)
+    for p in g.P:
+        g.setup_side(p)     # v1.3：デッキの上から3枚を裏向きでサイドへ
     try:
         while True:
             g.turn += 1

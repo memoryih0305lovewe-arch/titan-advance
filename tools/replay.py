@@ -35,7 +35,7 @@ def board(st):
         p = st['P'][i]
         mon = lambda m: '裏側' if m.get('hidden') else f"{m['n']}({'攻' if m['pos'] == 'ATK' else '守'} {m.get('v', {}).get('ATK', m.get('a'))}/{m.get('v', {}).get('DEF', m.get('df'))})"
         hand = p['hand'] if isinstance(p['hand'], int) else '、'.join(c['n'] for c in p['hand'])
-        out.append(f"{who}: 点{p['pos']}/3 山札{p['deck']} 手札[{hand}]")
+        out.append(f"{who}: 点{p['pos']}/3 山札{p['deck']} サイド{p.get('side', 0)} 手札[{hand}]")
         out.append(f"  モンスター: {'、'.join(mon(m) for m in p['mz']) or 'なし'}" + (f" EX: {mon(p['ez'])}" if p['ez'] else ''))
         sts = ['伏せ' if c.get('hidden') else c['n'] + ('(ギア%d)' % c['gc'] if 'gc' in c else '') for c in p['st']]
         out.append(f"  魔法・罠: {'、'.join(sts) or 'なし'}")

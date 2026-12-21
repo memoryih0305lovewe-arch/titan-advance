@@ -319,7 +319,7 @@ body.ingame #hdr{display:none}
     <button id="ldretry" hidden>ページを読み込み直す</button>
   </div>
   <ul class="howto">
-    <li>下に出るボタンで、召喚・魔法・攻撃・参加宣言を選びます。</li>
+    <li>下に出るボタンで、召喚・魔法・参加宣言を選びます。</li>
     <li>カードをタップすると効果文と、いまの攻撃力・守備力・レベルが読めます。</li>
     <li>サーチや手札を捨てる効果で、何を選ぶかも自分で決めます。</li>
     <li>間違えたら「1手戻す」で直前の選択に戻れます。</li>
@@ -365,7 +365,7 @@ const IT={ATK:'攻撃力',DEF:'守備力',LV:'レベル'};
 const ITS={ATK:'攻',DEF:'守',LV:'Lv'};
 let py=null,TX={},G=null,cur=null,declSel=null,seenEv=null;
 let playQ=[],playT=null,playN=0,playI=0,playTok=0,cmpOpen=false;
-const KEY='titan-play-v2';
+const KEY='titan-play-v3';   // v1.3 で手の選び方が変わったので、前の版の途中データは読まない
 function save(){try{localStorage.setItem(KEY,JSON.stringify(G))}catch(e){}}
 function loadSaved(){try{return JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){return null}}
 
@@ -680,7 +680,7 @@ function undo(){
 
 // ================================================================ 対戦画面（横長・カードゲームアプリ風の配置）
 let selU=null,mode=null,sheetMin=false,autoSkip=null,pickSel=null,winSel=null;
-const PH=['ドロー','メイン1','バトル','進撃','メイン2','エンド'];
+const PH=['ドロー','スタンバイ','メイン','進撃','チェック','エンド'];
 const SUBJA={quick:'速攻魔法',continuous:'永続魔法',field:'フィールド魔法',equip:'装備魔法',counter:'カウンター罠'};
 function short(n){return String(n||'').replace(/（[^）]*）$/,'').replace(/^仮・/,'')}
 function kindJa(t){if(!t)return'';if(t.k==='monster')return (t.ex?'EXモンスター':'モンスター')+(t.tuner?'・導き星':'');
@@ -688,9 +688,9 @@ function kindJa(t){if(!t)return'';if(t.k==='monster')return (t.ex?'EXモンス�
   return SUBJA[t.ds||t.s]||'通常魔法'}
 function qopts(){return cur&&cur.q&&cur.q.options||[]}
 function optsFor(u){return qopts().filter(o=>o.u===u)}
-function freeTurn(){const q=cur&&cur.q;return q&&(q.kind==='main'||q.kind==='battle')}
+function freeTurn(){const q=cur&&cur.q;return q&&q.kind==='main'}
 function canSet(){return freeTurn()?new Set(qopts().filter(o=>o.u!=null).map(o=>o.u)):new Set()}
-function tgtSet(){if(!(cur.q&&cur.q.kind==='battle'&&mode&&mode.t==='card'))return new Set();return new Set(optsFor(mode.u).filter(o=>o.u2!=null).map(o=>o.u2))}
+function tgtSet(){return new Set()}
 function fromTX(cid,uid){const t=TX[cid]||{};return {uid,cid,n:t.n,k:t.k,s:t.s,ds:t.ds,lv:t.lv,a:t.a,df:t.df,ex:t.ex,tuner:t.tuner}}
 function allCards(){
   const out=[];if(!cur)return out;
@@ -782,8 +782,8 @@ function render(){
     return `<div class="h${f.sel?' sel':''}" style="margin-left:${i?`min(4px,calc((100% - ${n} * var(--cw)) / ${n-1}))`:'0'};z-index:${i+1}">${cardFace(c,f)}</div>`}).join('')}</div>`;
   $('#field').innerHTML=h;
   // 情報
-  $('#opinfo').innerHTML=`<div class="nm">CPU・${esc(cur.names.opp)}</div><div class="pt">${op.pos}<small>/3</small></div><div class="sub">点・手札${op.hand}${op.lock?'・魔法不可':''}</div>`;
-  $('#meinfo').innerHTML=`<div class="sub">点・手札${n}${me.lock?'・魔法不可':''}</div><div class="pt">${me.pos}<small>/3</small></div><div class="nm">あなた・${esc(cur.names.me)}</div>`;
+  $('#opinfo').innerHTML=`<div class="nm">CPU・${esc(cur.names.opp)}</div><div class="pt">${op.pos}<small>/3</small></div><div class="sub">点・手札${op.hand}・サイド${op.side??0}${op.lock?'・魔法不可':''}</div>`;
+  $('#meinfo').innerHTML=`<div class="sub">点・手札${n}・サイド${me.side??0}${me.lock?'・魔法不可':''}</div><div class="pt">${me.pos}<small>/3</small></div><div class="nm">あなた・${esc(cur.names.me)}</div>`;
   const ph=$('#phase');
   ph.innerHTML=`<small>ターン${S.turn}</small>${esc(S.phase||'')}`;
   ph.className='phase'+(S.tp===1?' op':'')+(freeTurn()?' go':'');
@@ -802,9 +802,7 @@ function renderPhMenu(){
   const ok=new Set();
   const first1=q.kind==='main'&&q.phase==1&&cur.state.turn===1;
   if(first1){ok.add('エンド')}
-  else if(q.kind==='main'&&q.phase==1){ok.add('バトル');ok.add('進撃')}
-  else if(q.kind==='main'){ok.add('エンド')}
-  else if(q.kind==='battle'){ok.add('進撃')}
+  else if(q.kind==='main'){ok.add('進撃')}
   let h=`<div class="pmt">フェイズを選ぶ${first1?'<small>先攻1ターン目はエンドだけ</small>':''}</div>`;
   h+=PH.map(p=>`<button class="${p===cur1?'now':ok.has(p)?'ok':''}" ${ok.has(p)?`data-ph="${p}"`:'disabled'}>${p}</button>`).join('');
   h+=`<button class="cx" data-cancel="1">閉じる</button>`;
@@ -813,9 +811,7 @@ function renderPhMenu(){
 function renderBanner(){
   const q=cur.q,b=$('#banner');
   let t='';
-  if(q&&q.kind==='main'&&!mode)t=`<b>メイン${q.phase}</b>光るカードをタップして行動。終えるときは右の丸ボタン`;
-  else if(q&&q.kind==='battle'&&!mode)t='<b>バトル</b>攻撃するモンスターをタップ。攻撃しないなら右の丸ボタン';
-  else if(q&&q.kind==='battle'&&mode&&mode.t==='card')t='<b>攻撃する相手を選ぶ</b>相手のカードをタップ（下の一覧からも選べます）';
+  if(q&&q.kind==='main'&&!mode)t=`<b>メイン</b>光るカードをタップして行動。終えるときは右の丸ボタン`;
   b.innerHTML=t;b.hidden=!t;
 }
 
@@ -826,7 +822,7 @@ function showDetail(cid,uid,keep){
   let sv='';
   if(t.k==='monster'){
     const v=live&&live.v;
-    sv=`<div class="sv"><span><small>レベル</small>${v?v.LV:t.lv}</span><span><small>攻撃力</small>${v?v.ATK:t.a}</span><span><small>守備力</small>${v?v.DEF:t.df}</span>${live&&live.ba!=null&&live.ba!==(v?v.ATK:t.a)?`<span><small>バトルの攻撃力</small>${live.ba}</span>`:''}</div>`;
+    sv=`<div class="sv"><span><small>レベル</small>${v?v.LV:t.lv}</span><span><small>攻撃力</small>${v?v.ATK:t.a}</span><span><small>守備力</small>${v?v.DEF:t.df}</span></div>`;
     if(v&&(v.LV!==t.lv||v.ATK!==t.a||v.DEF!==t.df))sv+=`<div class="ty">元の値：レベル${t.lv}・攻撃力${t.a}・守備力${t.df}</div>`;
   }
   const pos=live&&live.pos?`・${live.up===false?'裏側':''}${live.pos==='ATK'?'攻撃表示':'守備表示'}`:'';
@@ -837,7 +833,7 @@ function hideDetail(){$('#detail').hidden=true;renderBanner()}
 
 // ---- 下からのシート
 function pickTile(o,on,lbl){
-  const c=fromTX(o.c,o.u);
+  const c=o.c==null&&o.u==null?{hidden:true}:fromTX(o.c,o.u);   // サイドなど、中身の見えないカード
   return `<button class="pick${on?' on':''}" data-pk="${esc(o.k)}"><div class="kw">${cardFace(c)}</div><div class="lbl">${esc(lbl)}</div></button>`;
 }
 function winLabel(o){
@@ -880,7 +876,7 @@ function renderSheet(){
   }
   else if(mode&&mode.t==='card'){
     const c=findU(mode.u),os=optsFor(mode.u);
-    h+=`<div class="ttl">${esc(short(c?c.n:''))}${q.kind==='battle'?'で攻撃します。相手を選んでください':'：何をしますか？'}</div><div class="acts">`;
+    h+=`<div class="ttl">${esc(short(c?c.n:''))}：何をしますか？</div><div class="acts">`;
     h+=os.map(o=>`<button class="opt${o.t.startsWith('EX')?' ex':''}" data-k="${esc(o.k)}">${esc(o.t)}</button>`).join('');
     h+=`</div><div class="bar2"><button class="yb no" data-cancel="1">キャンセル</button></div>`;
   }
@@ -920,24 +916,44 @@ function cmpTable(c){
   return h+'</table>';
 }
 function declHTML(q){
-  if(!declSel)declSel=q.mons.map(()=>'-');
+  // v1.3：表示形式で参加を宣言する。'ATK'＝表側攻撃表示（攻撃力）、'DEF'＝表側守備表示（守備力）、'-'＝裏側守備表示（参加しない）
+  if(!declSel)declSel=q.mons.map(m=>m.cur);
   const valid=new Set(q.valid);
   let h=`<div class="ttl">${esc(q.prompt)}<small>${esc(q.note||'')}</small></div>`;
   if(q.opp)h+=`<div class="note">CPUの宣言：${q.opp.length?q.opp.map(r=>esc(short(r.n))+'→'+IT[r.it]+r.v).join('、'):'参加なし'}</div>`;
+  const now=m=>(!m.up?'裏側守備表示':m.pos==='ATK'?'表側攻撃表示':'表側守備表示')+(m.nopart?'・比較に参加できない':'');
   q.mons.forEach((m,i)=>{
-    h+=`<div class="dm"><div class="t">${esc(short(m.n))}<span class="note">（${m.pos==='ATK'?'攻撃表示':'守備表示'}）</span></div><div class="seg">`;
-    h+=`<button data-d="${i}" data-it="-" class="${declSel[i]==='-'?'on':''}">参加しない</button>`;
-    for(const it of m.items)h+=`<button data-d="${i}" data-it="${it}" class="${declSel[i]===it?'on':''}">${IT[it]} ${m.v[it]}</button>`;
+    h+=`<div class="dm"><div class="t">${esc(short(m.n))}<span class="note">（いま：${now(m)}）</span></div><div class="seg">`;
+    if(m.nopart){
+      // 比較に参加できないカード：表示形式だけ選べる（効果を使うために表にする、など）
+      const pl={pA:'攻撃表示',pD:'守備表示','-':'裏側守備'};
+      for(const it of ['pA','pD','-']){
+        if(it!=='-'&&!m.items.includes(it))continue;
+        const same=it===m.cur;
+        h+=`<button data-d="${i}" data-it="${it}" class="${declSel[i]===it?'on':''}">${esc((it!=='-'&&!m.up&&!same?'表にして':'')+pl[it]+(same?'（このまま）':''))}</button>`;
+      }
+      h+='</div></div>';return;
+    }
+    const lab=it=>{
+      const same=it===m.cur;
+      if(it==='-')return m.up?'裏側守備にする（参加しない）':'裏側のまま（参加しない）';
+      const nm=it==='ATK'?'攻撃表示':'守備表示';
+      return (same?'':(m.up?'':'表にして'))+nm+' '+IT[it]+m.v[it]+(same?'（このまま）':'');
+    };
+    for(const it of ['ATK','DEF','-']){
+      if(it!=='-'&&!m.items.includes(it))continue;
+      h+=`<button data-d="${i}" data-it="${it}" class="${declSel[i]===it?'on':''}">${esc(lab(it))}</button>`;
+    }
     h+='</div></div>';
   });
   const my=[0,0],opp=[0,0],K=['ATK','DEF'];
-  q.mons.forEach((m,i)=>{if(declSel[i]!=='-')my[K.indexOf(declSel[i])]+=m.v[declSel[i]]});
+  q.mons.forEach((m,i)=>{if(declSel[i]!=='-'&&!m.nopart)my[K.indexOf(declSel[i])]+=m.v[declSel[i]]});
   if(q.opp)q.opp.forEach(r=>{opp[K.indexOf(r.it)]+=r.v});
   h+=`<div class="sum"><div></div>${K.map(k=>`<div class="h">${IT[k]}</div>`).join('')}<div>あなた</div>${my.map((v,i)=>`<div class="${q.opp?(v>opp[i]?'w':v<opp[i]?'l':''):''}">${v}</div>`).join('')}`;
   if(q.opp)h+=`<div>CPU</div>${opp.map(v=>`<div>${v}</div>`).join('')}`;
   h+='</div>';
   if(q.opp){let net=0;for(let i=0;i<2;i++)net+=Math.sign(my[i]-opp[i]);h+=`<div class="note">このままだと：${net>0?'あなたに'+net+'点':net<0?'CPUに'+(-net)+'点':'どちらも点は入らない'}（宣言の後に罠や速攻魔法で変わることがあります）</div>`}
-  const key=declSel.join('|');const ok=valid.has(key);
+  const key=declSel.join('|');const ok=valid.has(declSel.map((x,i)=>q.mons[i].nopart?'-':x).join('|'));
   h+=`<button class="go" id="declgo" ${ok?'':'disabled'}>${ok?'この宣言で決める':'この組み合わせは宣言できません'}</button>`;
   return h;
 }
@@ -956,7 +972,7 @@ function showEnd(){
   showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>${devBtn()}`,'end',true);
 }
 // ---- 開発モード（報告用にコピー）
-const APPVER='2026-12-17d';
+const APPVER='2026-12-22a';
 const DEV={get(){try{return localStorage.getItem('titan-dev')==='1'}catch(e){return false}},set(v){try{localStorage.setItem('titan-dev',v?'1':'0')}catch(e){}}};
 {const m=location.search.match(/[?&]dev=([01])/);if(m)DEV.set(m[1]==='1')}
 function refreshDev(){document.body.classList.toggle('dev',DEV.get())}
@@ -1014,10 +1030,12 @@ function showLog(){
 }
 function showHelp(){
   showModal(`<button class="tb close" id="mclose">閉じる</button><h3>遊び方</h3><ul class="howto">
-<li>進撃フェイズは攻撃力と守備力の2項目で比べます。項目ごとに勝った方に1点、差し引きで先に3点取った方の勝ちです。勝ったモンスターは凱旋、負けたモンスターは墓地へ、引き分けは両方場に残ります。</li>
+<li>ターンはドロー → スタンバイ → メイン → 進撃 → チェック → エンドです（バトルはありません）。</li>
+<li>進撃フェイズでは、表示形式を1体1回まで変えて参加を宣言します。表側攻撃表示は攻撃力、表側守備表示は守備力で参加し、裏側守備表示は参加しません。先にターンの人が、次に相手が宣言します。</li>
+<li>チェックフェイズで攻撃力と守備力の2項目を比べます。項目ごとに勝った方に1点、差し引きで先に3点取った方の勝ちです。勝ったモンスターは凱旋、負けたモンスターは墓地へ、引き分けは両方場に残ります。</li>
+<li>試合の始めに山札の上から3枚が裏向きのサイドになります。1点取られるたびに、取られた側がサイドから1枚を手札に加えます。</li>
 <li>光っているカードは、いま使えるカードです。タップすると上に説明、下にできることが出ます。</li>
 <li>次のフェイズへは、右の丸いボタン（ターン・フェイズ）を押して選びます。</li>
-<li>バトルでは、攻撃するモンスター → 相手のモンスターの順にタップします。</li>
 <li>参加宣言・効果の発動・カードの選択は、下から出る画面で決めます。「▼」で一度しまって盤面を見られます。</li>
 <li>墓地・凱旋・除外・EXデッキは、場の端のボタンで中身を見られます。</li>
 <li>「一覧」で、いまできることを文字で全部見られます。「戻す」で直前の選択をやり直せます。</li>
@@ -1027,10 +1045,6 @@ function showHelp(){
 // ---- タップの処理
 function onCard(u,cid){
   const q=cur.q;
-  if(q&&q.kind==='battle'&&mode&&mode.t==='card'){
-    const o=optsFor(mode.u).find(o=>o.u2==u);
-    if(o){choose(o.k);return}
-  }
   selU=u;
   const c=findU(u);
   if(c&&!c.hidden)showDetail(c.cid,u);
@@ -1039,8 +1053,6 @@ function onCard(u,cid){
   render();
 }
 function phaseTo(p){
-  const q=cur.q;
-  if(q.kind==='main'&&p==='進撃')autoSkip='battle';
   choose('end');
 }
 document.addEventListener('click',e=>{

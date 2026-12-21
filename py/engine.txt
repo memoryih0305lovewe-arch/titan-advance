@@ -67,6 +67,7 @@ class Card:
         self.set_turn = -99
         self.neg_turn = -99
         self.perm_atk = 0
+        self.rest_turn = -99     # v1.3：宣言で裏側守備にしたターン（そのターンは表にできない）
         self.expire_turn = None
         self.reveal_expire = None
 
@@ -93,6 +94,7 @@ class Player:
         rng.shuffle(self.deck)
         self.extra = [Card(d, idx) for d in extra]
         self.hand, self.gy, self.ban, self.triumph = [], [], [], []
+        self.side = []      # v1.3：サイド（裏向き3枚。持ち主も相手も中身を見られない）
         self.mz, self.ez, self.st, self.fz = [], None, [], None
         self.pos = 0
         self.ns_used = False
@@ -147,6 +149,44 @@ class Game:
 
     def shuffle(self, p):
         self.rng.shuffle(p.deck)
+
+    # ------------------------------------------------------------------ v1.3 サイド
+    SIDE_N = 3
+
+    def setup_side(self, p):
+        """試合の始め：最初の手札を引いた後、デッキの上から3枚を裏向きのままサイドに置く"""
+        for _ in range(self.SIDE_N):
+            if p.deck:
+                p.side.append(p.deck.pop())
+
+    def pick_side(self, p):
+        """サイドのどれを取るか（裏向きなので中身は分からない）。CPUは先頭"""
+        return 0
+
+    def take_side(self, p, n):
+        """相手のタイタンが n マス進んだ：p はサイドから n 枚を手札に加える（ドローではない）"""
+        for _ in range(n):
+            if not p.side:
+                return
+            k = self.pick_side(p)
+            x = p.side.pop(k)
+            p.hand.append(x)
+            self.on_side_taken(p, x)
+
+    def on_side_taken(self, p, x):
+        self.L(p.idx, 'side', x)
+
+    def titan_advance(self, p, n):
+        """p のタイタンが n マス進む。勝敗を見て、決まらなければ進まれた側がサイドを取る"""
+        if n <= 0:
+            return
+        p.pos += n
+        self.on_titan(p, n)
+        self.check_win()
+        self.take_side(self.P[1 - p.idx], n)
+
+    def on_titan(self, p, n):
+        pass
 
     def free_mz(self, p):
         return 5 - len(p.mz)
@@ -274,6 +314,8 @@ class Game:
     def run(self):
         for p in self.P:
             self.draw(p, self.opts['start_hand'], mandatory=False)
+        for p in self.P:
+            self.setup_side(p)
         winner, cause = None, 'cap'
         try:
             while True:
@@ -296,11 +338,11 @@ class Game:
         skip = self.opts['first_turn_skip'] and self.turn == 1
         if not skip:
             self.draw(p, self.opts['whatif_draw_per_turn'], mandatory=True)
+        # v1.3：ドロー → スタンバイ → メイン → 進撃 → チェック → エンド（メイン2・バトルなし）
         ai_main(self, p, 1, skip)
+        ai_main(self, p, 2, skip)       # CPUのメインの後半（同じメインフェイズの続き。人は何もしない）
         if not skip:
-            ai_battle(self, p)
-            self.advance_phase(i)
-            ai_main(self, p, 2, False)
+            self.advance_phase(i)        # 進撃（宣言・比較直前の効果）とチェック（比較・進軍・勝敗別処理）
         self.end_phase_expiry()
         for q in self.P:
             for m in q.monsters():
@@ -360,14 +402,55 @@ class Game:
             return ('ATK',) if m.pos == 'ATK' else ('DEF',)
         return ('ATK', 'LV') if m.pos == 'ATK' else ('DEF', 'LV')
 
+    # ------------------------------------------------------------------ v1.3 参加宣言（表示形式で決まる）
+    def decl_items(self, m):
+        """宣言で選べる項目。表側攻撃表示＝攻撃力、表側守備表示＝守備力。参加できないカードは空"""
+        return ('ATK', 'DEF') if self.legal_items(m) else ()
+
+    @staticmethod
+    def item_pos(it):
+        return 'ATK' if it == 'ATK' else 'DEF'
+
+    def hyp_value(self, m, it):
+        """m を it の表示形式（表側）にしたときの数値（宣言を選ぶときの見込み）"""
+        fu, pos = m.face_up, m.pos
+        m.face_up, m.pos = True, self.item_pos(it)
+        try:
+            return self.item_value(m, it)
+        finally:
+            m.face_up, m.pos = fu, pos
+
+    def decl_choices(self, m, ban_aces=False):
+        """1体の宣言の選び方。None＝裏側守備（参加しない）。表示形式の変更は1体1回まで"""
+        its = self.decl_items(m)
+        if not its:
+            return [None]                       # 比較に参加できないカード（要など）：そのまま
+        if ban_aces and is_ace(m):
+            return [None]
+        if not m.face_up and getattr(self, '_enum_hide', False):
+            return [None]
+        return [None] + list(its)
+
+    DECL_CAP = 162      # CPUの読みが重くなりすぎないよう、組み合わせの数を抑える
+
     def enum_options(self, p, ban_aces=False, prm=None, restrict=(), forbid=()):
-        ms = [m for m in p.faceup_monsters()]
-        choices = []
-        for m in ms:
-            ch = [None]
-            if not (ban_aces and is_ace(m)):
-                ch += list(self.legal_items(m))
-            choices.append(ch)
+        ms = list(p.monsters())
+        choices = [self.decl_choices(m, ban_aces) for m in ms]
+        # 組み合わせが多すぎるとき：数値の低いモンスターから「今の表示形式のまま／裏側守備」の2つに絞る
+        # （人の宣言では使わない：play.human_decl は cap=False で呼ぶ）
+        if getattr(self, '_decl_cap', True):
+            tot = 1
+            for ch in choices:
+                tot *= len(ch)
+            order = sorted(range(len(ms)), key=lambda j: max(self.hyp_value(ms[j], 'ATK'), self.hyp_value(ms[j], 'DEF')))
+            for j in order:
+                if tot <= self.DECL_CAP:
+                    break
+                if len(choices[j]) == 3:
+                    m = ms[j]
+                    keep = self.item_pos(m.pos) if m.face_up else max(('ATK', 'DEF'), key=lambda it: self.hyp_value(m, it))
+                    choices[j] = [None, 'ATK' if keep == 'ATK' else 'DEF']
+                    tot = tot // 3 * 2
         decls = list(product(*choices)) if ms else [()]
         if restrict:
             decls = [d for d in decls if all(sum(1 for it in d if it == x) <= 1 for x in restrict)]
@@ -377,7 +460,7 @@ class Game:
         K = len(decls)
         S = np.zeros((K, 3), dtype=np.int64)
         Vv = np.zeros((K, 3))
-        iv = {(m.uid, it): self.item_value(m, it) for m in ms for it in ITEMS}
+        iv = {(m.uid, it): self.hyp_value(m, it) for m in ms for it in ITEMS}
         mv = [mval(m, prm) for m in ms]
         for k, dcl in enumerate(decls):
             for j, it in enumerate(dcl):
@@ -445,6 +528,7 @@ class Game:
                 if c.owner == pi and c.d.eff.get('gk') and c.neg_turn != self.turn and self.valid_part(c, a)]
 
     def cmp_signs(self, tpi):
+        self.sync_decl()
         sums = [[0, 0, 0], [0, 0, 0]]
         for (o_, it, v) in self.ghosts:
             sums[o_][IX[it]] += v
@@ -468,12 +552,8 @@ class Game:
         self.decl = {}
         self.ghosts = []
         dT = choose_first(self, t, o)
-        if self.opts['simultaneous']:
-            dO = choose_first(self, o, t)
-        else:
-            self.set_decl(t, dT)
-            dO = choose_response(self, o, t)
-        self.set_decl(t, dT)
+        self.set_decl(t, dT)            # ターンプレイヤーが先に表示形式を変えて宣言
+        dO = choose_response(self, o, t)    # 相手はそれを見てから宣言
         if self.gk_slots(tpi):
             self.use(tpi, 'gk_declared')
             self.stats.setdefault('gk_turns', []).append(self.turn)
@@ -494,6 +574,8 @@ class Game:
         self.window_def_used = False
         self.window(tpi)
         r_post = self.cmp_signs(tpi)
+        self.on_check_phase()           # ここからチェックフェイズ（比較・進軍・勝敗別処理）
+        self.sync_decl()
         if self.window_def_used:
             fl = sum(1 for a, b in zip(r_pre, r_post) if b < a)
             self.stats['def_flips'] = self.stats.get('def_flips', 0) + fl
@@ -527,10 +609,11 @@ class Game:
                 self.stats[k] = self.stats.get(k, 0) + 1
         self.L('compare', sums, 'r', r, 'net', net)
         if net > 0:
-            t.pos += net
+            self.titan_advance(t, net)
         elif net < 0:
-            o.pos += -net
-        self.check_win()
+            self.titan_advance(o, -net)
+        else:
+            self.check_win()
         lost_items = {tpi: sum(1 for x in r if x < 0), 1 - tpi: sum(1 for x in r if x > 0)}
         if self.opts['cleanup_triggers']:
             for pi in (1 - tpi, tpi):
@@ -572,10 +655,67 @@ class Game:
                 self.use(tpi, 'dance3')
 
     def set_decl(self, p, dcl):
+        """v1.3：宣言どおりに表示形式を変えてから、参加を記録する"""
         ms, d = dcl
         for m, it in zip(ms, d):
-            if it is not None:
+            self.apply_decl_pos(p, m, it)
+        for m, it in zip(ms, d):
+            if it is not None and m in p.monsters() and m.face_up:
                 self.decl[m.uid] = [m, it, True]
+
+    def apply_decl_pos(self, p, m, it):
+        if not self.decl_items(m):
+            return      # 比較に参加できないカード：CPUはそのまま（人は play で別に選ぶ）
+        if it is None:
+            self.change_pos_decl(p, m, False, 'DEF')
+        else:
+            self.change_pos_decl(p, m, True, self.item_pos(it))
+
+    def change_pos_decl(self, p, m, up, pos):
+        """宣言での表示形式の変更（1体1回。メインフェイズの変更とは別に数える）"""
+        if m not in p.monsters():
+            return
+        if (m.face_up, m.pos if m.face_up else 'DEF') == (up, pos):
+            return
+        old = (m.face_up, m.pos)
+        if not up:
+            m.face_up, m.pos, m.rest_turn = False, 'DEF', self.turn
+            # 遊戯王どおり：裏側表示になったモンスターの装備カードは墓地へ
+            lost = list(m.equips)
+            for e in lost:
+                self.leave_st(e)
+                self.P[e.owner].gy.append(e)
+            m.equips = []
+            self.on_decl_change(p, m, old)
+            for e in lost:
+                self.on_equip_lost(m, e)
+            return
+        if not m.face_up and m.rest_turn == self.turn:
+            return      # 休ませたターンは表にできない（直し1）
+        m.face_up, m.pos = True, pos
+        self.on_decl_change(p, m, old)
+        if not old[0]:
+            self.on_reverse(p, m)
+
+    def on_decl_change(self, p, m, old):
+        self.L(p.idx, 'decl_pos', m, old, (m.face_up, m.pos))
+
+    def on_equip_lost(self, m, e):
+        pass
+
+    def on_reverse(self, p, m):
+        """裏側守備表示を表にした：リバース扱い（今のカードプールにリバース効果はない）"""
+        pass
+
+    def sync_decl(self):
+        """v1.3（直し2）：宣言の後に効果で表示形式が変わったら、見えている形に合わせる"""
+        for ent in self.decl.values():
+            c = ent[0]
+            if c.face_up:
+                ent[1] = 'ATK' if c.pos == 'ATK' else 'DEF'
+
+    def on_check_phase(self):
+        pass
 
     def valid_part(self, c, act):
         p = self.P[c.owner]
@@ -604,6 +744,7 @@ class Game:
         return res
 
     def parts_of(self, pi):
+        self.sync_decl()
         return [(c, it) for c, it, a in self.decl.values() if c.owner == pi and self.valid_part(c, a)]
 
     def actions_for(self, p, own_turn):
@@ -679,6 +820,7 @@ class Game:
                 prem.add(pt[0])
             elif pt[1] == 'switch':
                 psw[pt[0]] = pt[2]
+        self.sync_decl()
         S = np.zeros((2, 3), dtype=np.int64)
         Vv = np.zeros((2, 3))
         for (o_, it, v) in self.ghosts:
@@ -940,7 +1082,11 @@ def value_matrix(my_s, my_v, op_s, op_v, my_pos, op_pos, prm):
 def choose_first(g, me, op):
     def best(ban):
         ms, decls, S, Vv = g.enum_options(me, ban, me.prm)
-        _, odecls, S2, V2 = g.enum_options(op, False, me.prm)
+        g._enum_hide = True     # 相手の裏側のモンスターは中身が見えない：裏側のままと読む
+        try:
+            _, odecls, S2, V2 = g.enum_options(op, False, me.prm)
+        finally:
+            g._enum_hide = False
         V = value_matrix(S, Vv, S2, V2, me.pos, op.pos, me.prm)
         fsp = not g.opts['simultaneous'] and any(m.d.eff.get('first_face') and m.neg_turn != g.turn for m in ms)
         gkp = not g.opts['simultaneous'] and any(m.d.eff.get('gk') and m.neg_turn != g.turn for m in ms)
@@ -1072,13 +1218,25 @@ def ai_main(g, p, phase, first_turn):
             want = pref_pos(m)
             if want != m.pos:
                 m.pos, m.pchg_turn = want, turn
+    # v1.3：メイン2がないので、伏せはメインの後半（phase 2）で済ませる。
+    # 自分の進撃で手札から使える速攻魔法は1枚だけ手札に残し、残りを相手の進撃用に伏せる
+    kept = 0
     for c in list(p.hand):
         if len(p.st) >= 5:
             break
-        if c.d.kind == 'trap' or (c.d.sub == 'quick' and (phase == 2 or first_turn)):
-            p.hand.remove(c)
-            c.set_turn = turn
-            p.st.append(c)
+        if c.d.kind == 'trap':
+            pass
+        elif c.d.sub == 'quick' and (phase == 2 or first_turn):
+            e = c.d.eff
+            if phase == 2 and not first_turn and 'win' in e and not e.get('opp_turn_only') and kept == 0 \
+                    and p.monsters():
+                kept += 1
+                continue
+        else:
+            continue
+        p.hand.remove(c)
+        c.set_turn = turn
+        p.st.append(c)
 
 
 def main_step(g, p, phase):
