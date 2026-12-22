@@ -323,6 +323,10 @@ body.ingame #hdr{display:none}
 #play .pb.atk{border-width:3px}
 .devonly{display:none}body.dev .devonly{display:block}
 #devbadge{margin:6px 0;padding:6px 10px;border-radius:8px;background:#fff3cd;color:#6b4b00;font-size:12.5px;font-weight:700}
+.rev{text-align:left;margin:2px 0 8px;background:rgba(255,255,255,.05);border-radius:10px;padding:6px 10px 8px}
+.rev .rh{font-size:13px;font-weight:700;color:#ffd76a}.rev .rh small{display:block;font-weight:400;color:#cfd8ee;font-size:11.5px}
+.rev label{display:block;font-size:13px;margin:7px 0 2px;color:#e8eefc}
+.rev input{width:100%;min-height:38px;border-radius:8px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#fff;font-size:16px;padding:4px 8px}
 .devcopy{display:block;width:100%;margin:6px 0 10px;min-height:40px;border-radius:8px;border:1.5px solid #e8c25a;background:#2a2410;color:#ffd76a;font-weight:800;font-size:14px}
 #devta{width:100%;height:160px;font-size:11px;margin-top:6px}
 #play .rs{margin-top:6px;font-size:14px;font-weight:800;line-height:1.4}
@@ -1046,8 +1050,15 @@ function showEnd(){
   const word=w===0?'勝利':w===1?'敗北':'引き分け';
   SND.play(w===0?'win':w===1?'lose':'turn');
   const why=r.cause==='titan'?`${w===0?'あなた':'CPU'}が先に3点取りました`:r.cause==='sudden'?`サドンデスで${w===0?'あなた':'CPU'}が先に1点取りました`:r.cause==='deckout'?`${w===0?'CPU':'あなた'}の山札が切れました`:'80ターンで引き分けになりました';
-  showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>${devBtn()}`,'end',true);
+  const a=revAnswers();
+  const rev=`<div class="rev"><div class="rh">ふりかえり（書かなくても閉じられます）<small>書いたら「報告用にコピー」で、記録といっしょにチャットへ貼れます</small></div>${REVQ.map((q,i)=>`<label for="rq${i}">${i+1}. ${esc(q)}</label><input id="rq${i}" data-rq="${i}" type="text" value="${esc(a[i]||'')}" autocomplete="off">`).join('')}</div>`;
+  showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div>${rev}<button class="devcopy" id="devcopy">報告用にコピー（ふりかえりつき）</button><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>`,'end',true);
 }
+// ---- 結果の画面のふりかえり（答えは「報告用にコピー」に入る。空のままでよい）
+const REVQ=['一番楽しかった瞬間は？','一番退屈だった、待たされた所は？','迷った、分からなかった所は？','勝ち負けに納得したか？'];
+let REV={seed:null,a:[]};
+function revAnswers(){return G&&REV.seed===G.seed?REV.a:[]}
+document.addEventListener('input',e=>{const i=e.target&&e.target.dataset?e.target.dataset.rq:undefined;if(i==null||!G)return;if(REV.seed!==G.seed)REV={seed:G.seed,a:[]};REV.a[+i]=e.target.value});
 // ---- 開発モード（報告用にコピー）
 const APPVER='2026-12-23a';
 const DEV={get(){try{return localStorage.getItem('titan-dev')==='1'}catch(e){return false}},set(v){try{localStorage.setItem('titan-dev',v?'1':'0')}catch(e){}}};
@@ -1084,6 +1095,7 @@ function reportText(){
     `いま：ターン${S.turn}・${S.phase||''}${S.sd?'・サドンデス中':''}${r?`　結果：${r.winner===0?'あなたの勝ち':r.winner===1?'CPUの勝ち':'引き分け'}`:''}`,
     cur.q?`聞かれていること：${cur.q.prompt||cur.q.kind}`:'',
     side(me,'あなた'),side(op,'CPU'),
+    ...(r?['―― ふりかえり ――',...REVQ.map((q,i)=>`${i+1}. ${q}　${(revAnswers()[i]||'').trim()||'（未記入）'}`)]:[]),
     `―― 出来事（古い順・最新${ev.length}件）――`,...ev,
     '―― 再現コード（この行から下をそのまま）――',reportCode()
   ].filter(x=>x!=='').join('\n');
