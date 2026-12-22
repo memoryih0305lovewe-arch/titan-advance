@@ -1379,7 +1379,25 @@ def state(g, viewer=HUMAN):
         d['dev_hand'] = [cview(g, c) for c in q.hand]
         if mine:
             d['dev_deck'] = [cview(g, c) for c in q.deck]
+            d['short'] = short_cids(g, q)
     return out
+
+
+def short_cids(g, q):
+    """画面の「使えない理由」用：山札が足りず、効果のドローができないカード（v1.3 12-22 本部）"""
+    res = set()
+    cards = list(q.hand) + list(q.mz) + list(q.st) + [x for x in (q.ez, q.fz) if x]
+    for c in cards:
+        e = c.d.eff
+        for acts in (e.get('actions'), (e.get('cont') or {}).get('actions'), e.get('strig_actions')):
+            if acts and any(a[0] in ('draw', 'discard_draw', 'gy_to_deck_draw') for a in acts) \
+                    and not draws_ok(g, q, acts, c):
+                res.add(c.d.cid)
+        if e.get('furnace') and len(q.deck) < 2:
+            res.add(c.d.cid)
+        if e.get('boom') and not q.deck and gear.machines(q) >= 3:
+            res.add(c.d.cid)
+    return sorted(res)
 
 
 def all_texts(decks):

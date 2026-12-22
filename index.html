@@ -1134,7 +1134,9 @@ function whyNot(t,live){
   const cond=tx.split('\n').filter(l=>/^[①-⑳]：/.test(l)).map(l=>{const m=l.slice(2).match(/^(.*?)(発動できる|特殊召喚できる|発動する|使用できる)/);return m?m[1].replace(/[、。]$/,''):''}).filter(Boolean);
   const out=[];
   const used=(me.used||[]).includes(live.cid)&&/1ターンに1(度|枚)/.test(tx)?'このカード名の効果を、このターンもう使っています（1ターンに1度のものは使えません）':'';
+  const short=(me.short||[]).includes(live.cid);
   if(t.k!=='monster'&&me.lock)out.push('いまは魔法・罠を使えない状態です');
+  else if(short)out.push('山札が足りません（効果で引く枚数が山札に足りないと負けになるので、選べません）');
   else if(q.kind==='main'){
     const adv=cond.find(c=>/進撃フェイズ|参加宣言/.test(c));
     if(adv)out.push(`進撃フェイズで使う効果です（${adv}）`);
