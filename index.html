@@ -48,7 +48,7 @@ header h1{font-size:14px;margin:0;flex:1;font-weight:800}
 #sheet .bar2 .cmpm{margin:0 0 4px;width:100%}
 .cmpt td,.cmpt th{border:1px solid var(--line);padding:2px 4px;text-align:center}
 .cmpt .w{color:var(--ok);font-weight:800}
-#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;z-index:9;align-items:flex-end;justify-content:center}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;z-index:90;align-items:flex-end;justify-content:center}
 #modal.on{display:flex}
 #modal .box{background:var(--panel);max-width:560px;width:100%;max-height:80vh;overflow:auto;border-radius:14px 14px 0 0;padding:14px 16px 20px}
 #modal h3{margin:0 0 4px;font-size:17px}
@@ -302,7 +302,6 @@ body.ingame #hdr{display:none}
   #dock:has(#detail:not([hidden])) .opt{min-height:36px;padding:5px 10px;font-size:13px}
   /* 自分のカードを読むときは上に出す（下の手札を隠さず、ほかの手札もタップできる） */
   #dock.top:has(#detail:not([hidden])){top:calc(env(safe-area-inset-top) + 70px);bottom:auto;justify-content:flex-start}
-  #play .pskip{top:auto;bottom:calc(env(safe-area-inset-bottom) + 90px)}
   #dock:has(#detail:not([hidden])) #sheet .ttl{margin-bottom:3px}
   .field{grid-row:2}
   .rbtns{flex-direction:row;margin:0}
@@ -352,7 +351,7 @@ body.ingame #hdr{display:none}
 #play .pskip{position:absolute;right:8px;top:8px;min-height:32px;border-radius:16px;border:1px solid rgba(255,255,255,.4);background:rgba(10,16,32,.85);padding:0 12px;font-size:11.5px}
 @keyframes pin{from{transform:scale(.92);opacity:.3}to{transform:none;opacity:1}}
 .cmpt .rr td{font-weight:800}.cmpt .rr .me{color:#9cc3ff}.cmpt .rr .op{color:#ff8f8f}
-@media (orientation:portrait){#play{left:0;right:0}}
+@media (orientation:portrait){#play{left:0;right:0}#play .pskip{top:auto;bottom:calc(env(safe-area-inset-bottom) + 90px)}}
 .tlab .sd{color:var(--gold);font-weight:800}
 .sndrow{display:flex;gap:8px;margin-top:8px}
 .sndt{flex:1;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--sub);font-weight:700;font-size:14px}
