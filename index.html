@@ -300,6 +300,9 @@ body.ingame #hdr{display:none}
   #dock:has(#detail:not([hidden])) #sheet{max-height:calc(var(--vh) * .26)}
   #dock:has(#sheet:not([hidden])) #detail{max-height:calc(var(--vh) * .38)}
   #dock:has(#detail:not([hidden])) .opt{min-height:36px;padding:5px 10px;font-size:13px}
+  /* 自分のカードを読むときは上に出す（下の手札を隠さず、ほかの手札もタップできる） */
+  #dock.top:has(#detail:not([hidden])){top:calc(env(safe-area-inset-top) + 70px);bottom:auto;justify-content:flex-start}
+  #play .pskip{top:auto;bottom:calc(env(safe-area-inset-bottom) + 90px)}
   #dock:has(#detail:not([hidden])) #sheet .ttl{margin-bottom:3px}
   .field{grid-row:2}
   .rbtns{flex-direction:row;margin:0}
@@ -828,7 +831,7 @@ function render(){
   // 0: いまの番と直前の動き（タップで記録）。自分のメインで光るカードがあるときは意味も出す
   const lastE=(viewUpto!=null?cur.ev.slice(0,viewUpto+1):cur.ev).filter(e=>e.cls!=='cmp'&&e.cls!=='turn'&&e.text).slice(-1)[0];
   const lastT=lastE?(lastE.who===0?'あなた：':lastE.who===1?'CPU：':'')+lastE.text:'';
-  const glow=freeTurn()&&can.size>0;
+  const glow=viewUpto==null&&freeTurn()&&can.size>0;
   h+=`<div class="stat ${S.tp===1?'op':'me'}" title="タップで記録を開く"><span class="tp">${S.tp===1?'CPUの番':'あなたの番'}（ターン${S.turn}）</span><span class="le">${esc(lastT)}</span>${glow?'<span class="lg">光るカード＝いま使える</span>':''}</div>`;
   // 開発：CPUの手札
   if(DEV.get()&&DVOPP.get()&&Array.isArray(op.dev_hand))h+=`<div class="odev"><span>CPUの手札（開発）</span>${op.dev_hand.map(c=>`<button data-dcid="${esc(c.cid)}">${esc(short(c.n))}</button>`).join('')||'<span>なし</span>'}</div>`;
@@ -919,9 +922,13 @@ function showDetail(cid,uid,keep){
   $('#detail').innerHTML=`<button class="x" id="dclose">✕</button><h3>${esc(t.n)}</h3><div class="ty">【${esc(kindJa(t))}】${pos}</div>${sv}${ART[cid]?`<img class="dart" src="${ART[cid]}" alt="">`:''}${(()=>{const w=whyNot(t,live);return w?`<div class="why">いま使えない理由：${esc(w)}</div>`:''})()}<div class="tx">${fxText(t.text)}</div>`;
   $('#detail').scrollTop=0;
   $('#detail').hidden=false;
+  const q=cur&&cur.q,forced=q&&['decl','window','pick','confirm'].includes(q.kind)&&!sheetMin;
+  $('#dock').classList.toggle('top',!!(live&&isMine(live.uid)&&!forced));
 }
+function isMine(u){const me=cur&&cur.state.P[0];if(!me)return false;
+  return ['hand','mz','st','gy','tri','ban','extra'].some(k=>Array.isArray(me[k])&&me[k].some(c=>c&&c.uid==u))||[me.ez,me.fz].some(c=>c&&c.uid==u)}
 function fxText(s){return String(s||'').split('\n').map(l=>l.trim()?`<p${/^[①-⑳]/.test(l)?' class="ef"':''}>${esc(l)}</p>`:'<p class="sp"></p>').join('')}
-function hideDetail(){$('#detail').hidden=true;renderBanner()}
+function hideDetail(){$('#detail').hidden=true;$('#dock').classList.remove('top');renderBanner()}
 
 // ---- 下からのシート
 function pickTile(o,on,lbl){
