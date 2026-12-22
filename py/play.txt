@@ -35,6 +35,14 @@ class Ctl:
         self.i = 0
 
     def ask(self, q):
+        # 開発用の操作（'!add:番号' など）。ルールの処理ではなく、記録された場所で盤面を変える。メインの質問だけで使う
+        dev = False
+        while self.i < len(self.choices) and str(self.choices[self.i]).startswith('!'):
+            dev_apply(self.choices[self.i])
+            self.i += 1
+            dev = True
+        if dev and q.get('kind') == 'main':
+            return '__dev__'
         # 効果を発動するかの確認は前の版に無かった。古い記録（y/n が無い）は「発動する」で続ける
         if q.get('kind') == 'confirm' and self.i < len(self.choices) and self.choices[self.i] not in ('y', 'n'):
             return 'y'
@@ -50,6 +58,25 @@ class Ctl:
 
 CTL = None
 HUMAN = 0
+GAME = None
+
+
+def dev_apply(code):
+    """開発用：'!add:番号' 自分のデッキのそのカードを手札に加える"""
+    g = GAME
+    if g is None or not code.startswith('!add:'):
+        return
+    p = g.P[HUMAN]
+    try:
+        uid = int(code[5:])
+    except ValueError:
+        return
+    x = next((c for c in p.deck if c.uid == uid), None)
+    if x is None:
+        return
+    p.deck.remove(x)
+    p.hand.append(x)
+    g.E(HUMAN, f"（開発）{nm(x)} をデッキから手札に加えた", 'dev', x)
 
 
 def ask(kind, prompt, options, **extra):
@@ -62,6 +89,8 @@ def ask(kind, prompt, options, **extra):
         return r
     q = dict(kind=kind, prompt=prompt, options=[od(o) for o in options], **extra)
     c = CTL.ask(q)
+    if c == '__dev__':
+        return c
     keys = [o[0] for o in options]
     if kind == 'decl':
         return c
@@ -1051,6 +1080,8 @@ def ai_main_hook(g, p, phase, first_turn):
         acts = human_main_actions(g, p, phase, first_turn)
         opts = [('end', 'メインフェイズを終える')] + [(str(i), lab, a[1].uid, a[1].d.cid) for i, (lab, a) in enumerate(acts)]
         ch = ask('main', "メインフェイズ：何をしますか？", opts, phase=phase)
+        if ch == '__dev__':
+            continue    # 開発用の操作で手札が変わった：できることを数え直す
         if ch == 'end':
             break
         human_do(g, p, acts[int(ch)][1])
@@ -1331,6 +1362,13 @@ def state(g, viewer=HUMAN):
             gy=[cview(g, c) for c in q.gy], ban=[cview(g, c) for c in q.ban],
             tri=[cview(g, c) for c in q.triumph], side=len(q.side),
             lock=q.lock_until >= g.turn))
+        # 画面の「使えない理由」と開発用の表示のため（ルールの処理には使わない）
+        d = out['P'][-1]
+        d['used'] = sorted({k[1] for k in q.opt if len(k) > 1 and isinstance(k[1], str)})
+        d['ns'] = bool(getattr(q, 'ns_used', False))
+        d['dev_hand'] = [cview(g, c) for c in q.hand]
+        if mine:
+            d['dev_deck'] = [cview(g, c) for c in q.deck]
     return out
 
 
@@ -1349,7 +1387,7 @@ def all_texts(decks):
 # ====================================================================== 入口
 def run(seed, choices, mydeck='seiza', opp='first', first=None, snap_from=None):
     """choices（文字列のリスト）を最初から再生し、次の質問か結果を返す"""
-    global CTL, MY_DECKS
+    global CTL, MY_DECKS, GAME
     if MY_DECKS is None:
         MY_DECKS = load_decks()
     CTL = Ctl(choices)
@@ -1360,6 +1398,7 @@ def run(seed, choices, mydeck='seiza', opp='first', first=None, snap_from=None):
     if first is None:
         first = seed % 2
     g = PlayGame(mine, od, 'smart', 'smart', seed=seed, opts=dict(oopts), first=first)
+    GAME = g
     g.snap_from = snap_from
     g.E(-1, f"{'あなた' if first == HUMAN else 'CPU'}の先攻です（先攻1ターン目はドロー・進撃・チェックなし）", 'turn')
     q = None

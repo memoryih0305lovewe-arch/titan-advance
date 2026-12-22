@@ -306,7 +306,7 @@ body.ingame #hdr{display:none}
   .who{width:auto;flex:1}
   #ticker{display:none}
   .phase{width:58px;height:58px;font-size:11px}
-  .rb{width:44px;height:44px}
+  .rb{width:42px;height:42px}
   body.ingame.nohint #rot{display:none !important}
   body.ingame #rot{display:flex}
 }
@@ -321,7 +321,21 @@ body.ingame #hdr{display:none}
 #play .pb.me .pw{color:#9cc3ff}#play .pb.res .pw{color:#ffd76a}
 #play .tx{font-size:15px;font-weight:700;line-height:1.4;color:#fff}
 #play .pb.atk{border-width:3px}
-.devonly{display:none}body.dev .devonly{display:block}
+.devonly{display:none}body.dev .devonly{display:block}body.dev .rbtns .devonly{display:grid}
+.rb.dev{border-color:#e8c25a;background:radial-gradient(circle at 35% 30%,#6b5a1f,#2a2410);color:#ffd76a}
+/* 使えない理由（カードをタップしたとき） */
+#detail .why{margin:5px 0 2px;padding:5px 8px;border-left:3px solid #ffd76a;background:rgba(255,215,106,.12);border-radius:4px;font-size:13px;line-height:1.5;color:#ffe9a8}
+/* 開発：CPUの手札 */
+.odev{position:absolute;left:0;right:0;top:calc(var(--stat) + 6px);z-index:6;display:flex;flex-wrap:wrap;gap:3px;justify-content:center;pointer-events:none;padding:0 4px}
+.odev>*{pointer-events:auto;font-size:10.5px;border-radius:5px;padding:2px 6px;border:1px solid #e59a9a;background:rgba(110,20,20,.9);color:#fff}
+.odev span{border-color:#e8c25a;background:rgba(40,30,10,.9);color:#ffd76a}
+/* 開発の欄 */
+.dvi{margin:8px 0;padding:6px 8px;border:1px solid rgba(255,255,255,.15);border-radius:9px}
+.dvi button{width:100%;min-height:42px;border-radius:8px;border:1.5px solid #e8c25a;background:#2a2410;color:#ffd76a !important;font-weight:800;font-size:14px}
+.dvi button.on{background:#e8c25a;color:#2a2410 !important}
+.dvi .d{font-size:12px;color:#cfd8ee;margin-top:3px;line-height:1.45}
+.dvl{display:flex;flex-direction:column;gap:4px;max-height:55vh;overflow:auto}
+.dvl button{text-align:left;min-height:38px;border-radius:7px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);color:#e8eefc !important;padding:4px 10px;font-size:13.5px}
 #devbadge{margin:6px 0;padding:6px 10px;border-radius:8px;background:#fff3cd;color:#6b4b00;font-size:12.5px;font-weight:700}
 .rev{text-align:left;margin:2px 0 8px;background:rgba(255,255,255,.05);border-radius:10px;padding:6px 10px 8px}
 .rev .rh{font-size:13px;font-weight:700;color:#ffd76a}.rev .rh small{display:block;font-weight:400;color:#cfd8ee;font-size:11.5px}
@@ -349,7 +363,7 @@ body.ingame #hdr{display:none}
 <header id="hdr"><h1>TITAN ADVANCE 試しプレイ</h1></header>
 <div id="start">
   <h2 id="ttl">TITAN：CPUと対戦</h2>
-  <div id="devbadge" class="devonly">開発モード：対戦中の「記録」と結果の画面に「報告用にコピー」が出ます</div>
+  <div id="devbadge" class="devonly">開発モード：対戦中は右の「開発」ボタンで、報告用のコピーやテスト用の道具が使えます</div>
   <div class="note">シミュレーターと同じルール処理を、このページの中で動かしています。</div>
   <label for="mydeck">自分のデッキ</label>
   <select id="mydeck"><option value="seiza">星座（ストラクチャー：メイン46＋EX11）</option><option value="eiyuu">英雄譚（カードプールのテーマ：メイン40）</option><option value="haguruma2">歯車（第3版・テスト：メイン40）</option><option value="ninja">忍者（要入り・テスト：メイン43）</option><option value="kengou">剣豪（要入り・テスト：メイン43）</option><option value="fukutsu">不屈（要入り・テスト：メイン43）</option><option value="mori">森（要入り・テスト：メイン43＋EX8）</option></select>
@@ -401,6 +415,7 @@ body.ingame #hdr{display:none}
       <button class="rb" id="undo"><b>↶</b>戻す</button>
       <button class="rb" id="bHelp"><b>?</b>遊び方</button>
       <button class="rb" id="bSnd"><b>♪</b>音</button>
+      <button class="rb dev devonly" id="bDev"><b>⚙</b>開発</button>
     </div>
   </div>
   <div id="dock">
@@ -815,6 +830,8 @@ function render(){
   const lastT=lastE?(lastE.who===0?'あなた：':lastE.who===1?'CPU：':'')+lastE.text:'';
   const glow=freeTurn()&&can.size>0;
   h+=`<div class="stat ${S.tp===1?'op':'me'}" title="タップで記録を開く"><span class="tp">${S.tp===1?'CPUの番':'あなたの番'}（ターン${S.turn}）</span><span class="le">${esc(lastT)}</span>${glow?'<span class="lg">光るカード＝いま使える</span>':''}</div>`;
+  // 開発：CPUの手札
+  if(DEV.get()&&DVOPP.get()&&Array.isArray(op.dev_hand))h+=`<div class="odev"><span>CPUの手札（開発）</span>${op.dev_hand.map(c=>`<button data-dcid="${esc(c.cid)}">${esc(short(c.n))}</button>`).join('')||'<span>なし</span>'}</div>`;
   // 縦長の画面用：相手の山札・墓地など（横長では左右の列に出す）
   const fzChip=(c,who)=>c?`<button class="fzc${can.has(c.uid)?' can':''}" data-fzu="${c.uid}">フィールド魔法：${esc(short(c.n||(TX[c.cid]||{}).n))}</button>`:`<span class="fzc none">フィールド魔法なし</span>`;
   h+=`<div class="pp op"><span class="ow">CPU</span><span>山札 ${op.deck}</span><span>EX ${op.extra}</span><button data-list="op-gy">墓地 ${op.gy.length}</button><button data-list="op-tri">凱旋 ${op.tri.length}</button>${op.ban.length?`<button data-list="op-ban">除外 ${op.ban.length}</button>`:''}${fzChip(op.fz,'op')}</div>`;
@@ -899,7 +916,7 @@ function showDetail(cid,uid,keep){
     if(v&&(v.LV!==t.lv||v.ATK!==t.a||v.DEF!==t.df))sv+=`<div class="ty">元の値：レベル${t.lv}・攻撃力${t.a}・守備力${t.df}</div>`;
   }
   const pos=live&&live.pos?`・${live.up===false?'裏側':''}${live.pos==='ATK'?'攻撃表示':'守備表示'}`:'';
-  $('#detail').innerHTML=`<button class="x" id="dclose">✕</button><h3>${esc(t.n)}</h3><div class="ty">【${esc(kindJa(t))}】${pos}</div>${sv}${ART[cid]?`<img class="dart" src="${ART[cid]}" alt="">`:''}<div class="tx">${fxText(t.text)}</div>`;
+  $('#detail').innerHTML=`<button class="x" id="dclose">✕</button><h3>${esc(t.n)}</h3><div class="ty">【${esc(kindJa(t))}】${pos}</div>${sv}${ART[cid]?`<img class="dart" src="${ART[cid]}" alt="">`:''}${(()=>{const w=whyNot(t,live);return w?`<div class="why">いま使えない理由：${esc(w)}</div>`:''})()}<div class="tx">${fxText(t.text)}</div>`;
   $('#detail').scrollTop=0;
   $('#detail').hidden=false;
 }
@@ -1061,7 +1078,8 @@ function revAnswers(){return G&&REV.seed===G.seed?REV.a:[]}
 document.addEventListener('input',e=>{const i=e.target&&e.target.dataset?e.target.dataset.rq:undefined;if(i==null||!G)return;if(REV.seed!==G.seed)REV={seed:G.seed,a:[]};REV.a[+i]=e.target.value});
 // ---- 開発モード（報告用にコピー）
 const APPVER='2026-12-23a';
-const DEV={get(){try{return localStorage.getItem('titan-dev')==='1'}catch(e){return false}},set(v){try{localStorage.setItem('titan-dev',v?'1':'0')}catch(e){}}};
+// 開発中は、開発モードを最初からオンにする（オフにするのは「開発」の欄か、タイトルを5回タップ）
+const DEV={get(){try{return localStorage.getItem('titan-dev')!=='0'}catch(e){return true}},set(v){try{localStorage.setItem('titan-dev',v?'1':'0')}catch(e){}}};
 {const m=location.search.match(/[?&]dev=([01])/);if(m)DEV.set(m[1]==='1')}
 function refreshDev(){document.body.classList.toggle('dev',DEV.get())}
 refreshDev();
@@ -1069,6 +1087,65 @@ let devTaps=[];
 function devTap(){
   const t=Date.now();devTaps=devTaps.filter(x=>t-x<3000);devTaps.push(t);
   if(devTaps.length>=5){devTaps=[];DEV.set(!DEV.get());refreshDev();showModal(`<button class="tb close" id="mclose">閉じる</button><h3>開発モード ${DEV.get()?'オン':'オフ'}</h3><div class="st">${DEV.get()?'対戦中の「記録」と結果の画面に「報告用にコピー」が出ます。':'「報告用にコピー」は出なくなりました。'}タイトルを続けて5回タップすると切り替わります。</div>`,'dark',true)}
+}
+// ---- 開発の欄（右の「開発」ボタン）
+const DVOPP={get(){try{return localStorage.getItem('titan-dev-opp')==='1'}catch(e){return false}},set(v){try{localStorage.setItem('titan-dev-opp',v?'1':'0')}catch(e){}}};
+function showDevPanel(){
+  const it=(id,lab,d,on)=>`<div class="dvi"><button id="${id}"${on?' class="on"':''}>${lab}</button><div class="d">${d}</div></div>`;
+  showModal(`<button class="tb close" id="mclose">閉じる</button><h3>開発</h3><div class="st">テストプレイ用の道具です。ルールとカードの処理は変わりません。</div>`+
+    it('devcopy','報告用にコピー','いまの盤面・出来事・再現コードをコピーします。チャットに貼ると、同じ場面をこちらで調べられます。')+
+    it('dvOpp',DVOPP.get()?'CPUの手札を隠す':'CPUの手札を見る','CPUの手札の名前を、場の上に並べて出します（もう一度押すと消えます）。名前をタップすると効果文が出ます。',DVOPP.get())+
+    it('dvAdd','デッキからカードを手札に加える','自分のデッキから好きなカードを1枚選んで手札に加えます。自分のメインフェイズのときだけ使えます。記録に残り、「戻す」で取り消せます。')+
+    it('dvRe','同じ条件ですぐ再戦','いまの試合をやめて、同じデッキ・同じ先攻後攻で新しい試合を始めます。')+
+    `<div class="dvi"><div class="d"><b>使えない理由</b>：光っていないカードをタップすると、効果文の上に「いま使えない理由」が1行出ます（いつも出ます）。</div></div>`+
+    it('dvOff','開発モードをオフにする','この「開発」ボタンを消します。タイトル「TITAN：CPUと対戦」を続けて5回タップすると戻せます。'),'dark');
+}
+function showDevAdd(){
+  const me=cur&&cur.state.P[0],deck=me&&me.dev_deck||[];
+  if(!freeTurn()){showModal(`<button class="tb close" id="mclose">閉じる</button><h3>デッキからカードを手札に加える</h3><div class="st">自分のメインフェイズのときだけ使えます。</div>`,'dark');return}
+  const g={};for(const c of deck){(g[c.cid]=g[c.cid]||{c,n:0}).n++}
+  const rows=Object.values(g).sort((a,b)=>String(a.c.n).localeCompare(String(b.c.n),'ja'));
+  showModal(`<button class="tb close" id="mclose">閉じる</button><h3>デッキからカードを手札に加える</h3><div class="st">1枚選んでください（デッキ${deck.length}枚）。</div><div class="dvl">${rows.map(r=>`<button data-dvadd="${r.c.uid}">${esc(r.c.n)}（${esc(kindJa(TX[r.c.cid]||r.c))}）×${r.n}</button>`).join('')||'<div class="st">デッキにカードがありません</div>'}</div>`,'dark');
+}
+function rematch(){
+  if(!G)return;
+  const first=G.first==null?G.seed%2:G.first;   // ランダムだったときも、この試合と同じ先攻後攻にする
+  G={seed:Math.floor(Math.random()*1e9),choices:[],deck:G.deck,opp:G.opp,first};
+  seenEv=0;closeModal();save();go();
+}
+// ---- 使えない理由（自分のカードで、いま選べる行動がないとき）
+function whyNot(t,live){
+  const q=cur&&cur.q;if(!q||!live||live.uid==null||!t)return '';
+  if(q.kind!=='main'&&q.kind!=='window')return '';
+  const S=cur.state,me=S.P[0];
+  const inHand=me.hand.some(c=>c&&c.uid==live.uid);
+  const onField=[...me.mz,...me.st,me.ez,me.fz].some(c=>c&&c.uid==live.uid);
+  if(!inHand&&!onField)return '';
+  if(qopts().some(o=>o.u==live.uid))return '';
+  const tx=t.text||'';
+  const cond=tx.split('\n').filter(l=>/^[①-⑳]：/.test(l)).map(l=>{const m=l.slice(2).match(/^(.*?)(発動できる|特殊召喚できる|発動する|使用できる)/);return m?m[1].replace(/[、。]$/,''):''}).filter(Boolean);
+  const out=[];
+  const used=(me.used||[]).includes(live.cid)&&/1ターンに1(度|枚)/.test(tx)?'このカード名の効果を、このターンもう使っています（1ターンに1度のものは使えません）':'';
+  if(t.k!=='monster'&&me.lock)out.push('いまは魔法・罠を使えない状態です');
+  else if(q.kind==='main'){
+    const adv=cond.find(c=>/進撃フェイズ|参加宣言/.test(c));
+    if(adv)out.push(`進撃フェイズで使う効果です（${adv}）`);
+    if(inHand&&t.k==='monster'){
+      if(/通常召喚できない/.test(tx))out.push('このカードは通常召喚できません');
+      else if(me.ns)out.push('このターンはもう通常召喚かセットをしました');
+      else if(me.mz.length>=5)out.push('モンスターゾーンがいっぱいです');
+      else if((t.lv||0)>=5)out.push(`レベル${t.lv}の召喚には、リリースする自分のモンスターが${t.lv>=7?2:1}体いります`);
+    }
+    if(!out.length&&used)out.push(used);
+    if(!out.length&&cond.length)out.push(`条件がそろっていません：${cond[0]}`);
+    if(!out.length&&inHand)out.push('いまはこのカードでできることがありません');
+  }else{
+    if(S.tp!==0&&cond.some(c=>/自分の進撃フェイズ/.test(c)))out.push('自分の進撃フェイズだけで使えます（いまはCPUのターンです）');
+    else if(used)out.push(used);
+    else if(cond.length)out.push(`いまは条件がそろっていません：${cond.find(c=>/進撃フェイズ|参加宣言/.test(c))||cond[0]}`);
+    else if(inHand)out.push('この場面では使えません');
+  }
+  return out.join('／');
 }
 function devBtn(){return DEV.get()&&G&&cur?`<button class="devcopy" id="devcopy">報告用にコピー（開発用）</button>`:''}
 function reportCode(){
@@ -1170,6 +1247,13 @@ document.addEventListener('click',e=>{
     if(b.id==='showend'){showEnd();return}
     if(b.id==='cmpgo'){closeModal();return}
     if(b.id==='bLog'){showLog();return}
+    if(b.id==='bDev'){showDevPanel();return}
+    if(b.id==='dvOpp'){DVOPP.set(!DVOPP.get());closeModal();render();return}
+    if(b.id==='dvAdd'){showDevAdd();return}
+    if(b.dataset.dvadd){closeModal();choose('!add:'+b.dataset.dvadd);return}
+    if(b.id==='dvRe'){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='もう一度押すと、いまの試合をやめて再戦';return}rematch();return}
+    if(b.id==='dvOff'){DEV.set(false);refreshDev();closeModal();render();return}
+    if(b.dataset.dcid){showDetail(b.dataset.dcid,null);return}
     if(b.id==='bHelp'){showHelp();return}
     if(b.id==='bSnd'){showModal(`<button class="tb close" id="mclose">閉じる</button><h3>音</h3><div class="st">タップで切り替えます。iPhone のマナーモード中は鳴りません。</div><div class="sndrow">${sndBtns()}</div><h3 style="margin-top:12px">CPUの動きを見せる速さ</h3><div class="st">攻撃とその結果は、どの速さでもタップするまで止まります。</div><div class="sndrow spdrow">${spdBtns()}</div>`);return}
     if(b.id==='bAll'){if(freeTurn()){mode={t:'all'};hideDetail()}else sheetMin=false;render();return}
