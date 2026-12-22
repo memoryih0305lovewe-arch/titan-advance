@@ -287,6 +287,8 @@ body.ingame #hdr{display:none}
     grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr) auto}
   .field{grid-template-columns:repeat(5,var(--cw));grid-template-rows:var(--stat) var(--chip) var(--rst) var(--rmz) var(--band) var(--rmz) var(--rst) var(--chip) var(--rh)}
   .field .lp{display:none}
+  /* 縦長の画面ではカードが区画より少し高いので、横に倒すときは少し小さくして区画に収める */
+  .slot>.k.def{transform:translate(-50%,-50%) rotate(90deg) scale(.78)}
   .field .pp{display:flex}
   .stat{font-size:11.5px}
   .colR{padding-top:4px}.colL .rb.sm{align-self:center}
