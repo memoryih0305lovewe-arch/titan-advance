@@ -1074,7 +1074,7 @@ function showEnd(){
   const r=cur.result,w=r.winner;
   const word=w===0?'勝利':w===1?'敗北':'引き分け';
   SND.play(w===0?'win':w===1?'lose':'turn');
-  const why=r.cause==='titan'?`${w===0?'あなた':'CPU'}が先に3点取りました`:r.cause==='sudden'?`サドンデスで${w===0?'あなた':'CPU'}が先に1点取りました`:r.cause==='deckout'?`${w===0?'CPU':'あなた'}の山札が切れました`:'80ターンで引き分けになりました';
+  const why=r.cause==='titan'?`${w===0?'あなた':'CPU'}が先に3点取りました`:r.cause==='sudden'?`サドンデスで${w===0?'あなた':'CPU'}が先に1点取りました`:r.cause==='deckout'?`${w===0?'CPU':'あなた'}の山札が、引く枚数に足りませんでした`:'80ターンで引き分けになりました';
   const a=revAnswers();
   const rev=`<div class="rev"><div class="rh">ふりかえり（書かなくても閉じられます）<small>書いたら「報告用にコピー」で、記録といっしょにチャットへ貼れます</small></div>${REVQ.map((q,i)=>`<label for="rq${i}">${i+1}. ${esc(q)}</label><input id="rq${i}" data-rq="${i}" type="text" value="${esc(a[i]||'')}" autocomplete="off">`).join('')}</div>`;
   showModal(`<div class="endw${w===1?' lose':''}">${word}</div><div class="endr">${esc(why)}</div>${rev}<button class="devcopy" id="devcopy">報告用にコピー（ふりかえりつき）</button><div class="endb"><button class="yb no" id="retry">リトライ</button><button class="yb" id="endok">OK</button></div>`,'end',true);
@@ -1085,7 +1085,7 @@ let REV={seed:null,a:[]};
 function revAnswers(){return G&&REV.seed===G.seed?REV.a:[]}
 document.addEventListener('input',e=>{const i=e.target&&e.target.dataset?e.target.dataset.rq:undefined;if(i==null||!G)return;if(REV.seed!==G.seed)REV={seed:G.seed,a:[]};REV.a[+i]=e.target.value});
 // ---- 開発モード（報告用にコピー）
-const APPVER='2026-12-23a';
+const APPVER='2026-12-23b';
 // 開発中は、開発モードを最初からオンにする（オフにするのは「開発」の欄か、タイトルを5回タップ）
 const DEV={get(){try{return localStorage.getItem('titan-dev')!=='0'}catch(e){return true}},set(v){try{localStorage.setItem('titan-dev',v?'1':'0')}catch(e){}}};
 {const m=location.search.match(/[?&]dev=([01])/);if(m)DEV.set(m[1]==='1')}

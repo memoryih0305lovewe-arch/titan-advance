@@ -268,7 +268,7 @@ def furnace3(g, p, f):
     _E(g, p.idx, f"{f.d.name} の③：このカードを墓地へ送り、2枚ドロー", 'spell')
     g.leave_st(f)
     p.gy.append(f)
-    g.draw(p, 2, mandatory=False)
+    g.draw(p, 2, mandatory=True)
 
 
 def boom1(g, p, b):
@@ -279,7 +279,7 @@ def boom1(g, p, b):
     gadd(g, p, 1)
     if n >= 3:
         g.use(p.idx, 'boom_draw')
-        g.draw(p, 1, mandatory=False)
+        g.draw(p, 1, mandatory=True)
 
 
 def boom_end(g, p):
@@ -302,6 +302,8 @@ def boom_cpu(g, p, phase):
     if ('boom',) in p.opt:
         return None
     n = machines(p)
+    if n >= 3 and not p.deck:
+        return None     # v1.3：1枚ドローできず負けになるので使わない
     if n >= 3 or (phase == 2 and n >= 1):
         boom1(g, p, b)
         return True
@@ -410,7 +412,7 @@ def g2_main(g, p, phase):
             return True
     fur = next((x for x in p.st if x.d.eff.get('furnace') and x.set_turn < turn), None)
     if fur is not None:
-        if len(p.hand) <= FUR_HAND and ('fur', 3) not in p.opt and spent(g, p) >= FUR3:
+        if len(p.hand) <= FUR_HAND and ('fur', 3) not in p.opt and spent(g, p) >= FUR3 and len(p.deck) >= 2:
             p.opt.add(('fur', 3))
             furnace3(g, p, fur)
             return True
@@ -424,7 +426,7 @@ def g2_main(g, p, phase):
         for d in [m for m in p.mz if m.face_up and m.d.eff.get('gear') == 'mid']:
             for e in d.equips:
                 acts = drive_acts(e)
-                if acts and ext.act_useful(g, p, acts[0], e):
+                if acts and ext.act_useful(g, p, acts[0], e) and ext.draws_ok(g, p, acts, e):
                     p.opt.add(('drv3',))   # 12-16 本部：使うのはドライブ③自身の1ターンに1度だけ（装備モンスターの回数は使わない）
                     g.use(p.idx, 'drive3')
                     _E(g, p.idx, f"{d.d.name} の③：装備した {e.d.name} の効果を使う", 'spell')

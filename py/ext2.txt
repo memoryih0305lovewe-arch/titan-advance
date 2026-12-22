@@ -268,7 +268,7 @@ class PoolGame(ThemeGame):
                     break
                 else:
                     acts = e.get('strig_actions', [])
-                    if acts and not ext.act_useful(self, p, acts[0], c):
+                    if acts and (not ext.act_useful(self, p, acts[0], c) or not ext.draws_ok(self, p, acts, c)):
                         continue
                     p.opt.add(('st', c.d.cid))
                     p.hand.remove(c)

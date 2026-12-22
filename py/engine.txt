@@ -138,6 +138,7 @@ class Game:
 
     def draw(self, p, n, mandatory=True):
         # v1.2：必須ドローの枚数がデッキに足りないと分かった時点で、引く前に負け
+        # v1.3（12-22 本部）：効果によるドローも同じ（効果のドローは mandatory=True で呼ぶ。False は最初の手札だけ）
         if mandatory and n > len(p.deck):
             raise GameOver(1 - p.idx, 'deckout')
         for _ in range(n):
@@ -746,7 +747,7 @@ class Game:
             if {'S04', 'S05', 'S06'} <= names and ('name', 'S06') not in p.opt and p.deck:
                 s6 = next(e for e in m.equips if e.d.cid == 'S06')
                 p.opt.add(('name', 'S06'))
-                self.draw(p, 1, mandatory=False)
+                self.draw(p, 1, mandatory=True)
                 self.use(p.idx, 'magatama_draw')
                 self.note(p.idx, f"{s6.d.name} の効果：1枚ドロー", 'spell', s6)
 
@@ -1085,7 +1086,8 @@ class Game:
                 p.extra.remove(nin)
                 self.summon(p, nin, 'special', 'ATK', None, ez=True)
             s = next((x for x in p.st if x.d.eff.get('saiki') and x.set_turn < self.turn), None)
-            if s is not None and ('name', 'T12') not in p.opt and (p.gy or p.ban):
+            back = len(p.deck) + sum(1 for x in p.gy + p.ban + ([s] if s is not None else []) if not x.d.extra)
+            if s is not None and ('name', 'T12') not in p.opt and (p.gy or p.ban) and back >= 2:
                 p.opt.add(('name', 'T12'))
                 self.leave_st(s)
                 p.gy.append(s)
@@ -1093,7 +1095,7 @@ class Game:
                     (p.extra if x.d.extra else p.deck).append(x)
                 p.gy, p.ban = [], []
                 self.shuffle(p)
-                self.draw(p, 2, mandatory=False)
+                self.draw(p, 2, mandatory=True)
                 self.L(p.idx, 'saiki')
 
     def trig_destroyed(self, p):
@@ -1457,7 +1459,7 @@ def main_step(g, p, phase):
                     p.hand.remove(c); p.gy.append(c)
                     for x in others[:2]:
                         p.hand.remove(x); p.ban.append(x)
-                    g.draw(p, 3, mandatory=False)
+                    g.draw(p, 3, mandatory=True)
                     for x in sorted(p.hand, key=lambda x: hand_value(g, p, x))[:2]:
                         p.hand.remove(x); p.gy.append(x)
                     return True
@@ -1562,6 +1564,6 @@ def ai_battle(g, p):
 def magatama(g, p, a):
     if any(e.d.eff.get('magatama') for e in a.equips) and ('ef', 'S06') not in p.opt:
         names = {e.d.cid for e in a.equips}
-        if {'S04', 'S05', 'S06'} <= names:
+        if {'S04', 'S05', 'S06'} <= names and p.deck:
             p.opt.add(('ef', 'S06'))
-            g.draw(p, 1, mandatory=False)
+            g.draw(p, 1, mandatory=True)
