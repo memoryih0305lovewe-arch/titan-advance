@@ -112,8 +112,10 @@ def mori_main(g, p, phase):
             roots = [m for m in mine if m.sum_turn < g.turn]
             if len(roots) < need_root or len(mine) < need_root + need_other:
                 continue
-            r = sorted(roots, key=lambda m: ext._mval(m, p.prm))[:need_root]
-            rest = sorted([m for m in mine if m not in r], key=lambda m: ext._mval(m, p.prm))[:need_other]
+            # 要カード（森の長老樹）は最後に選ぶ（12-25 本部：自分から手放さない）
+            key = lambda m: (bool(m.d.eff.get('ks')), ext._mval(m, p.prm))
+            r = sorted(roots, key=key)[:need_root]
+            rest = sorted([m for m in mine if m not in r], key=key)[:need_other]
             mats = r + rest
             cost = sum(ext._mval(m, p.prm) for m in mats)
             if cost < ext._mval(ex, p.prm) + 1.0 + ext.act_bonus(g, p, ex.d.eff.get('on_ss', []), ex):
