@@ -65,8 +65,9 @@ assert len(DECK[0]) == 40 and len(DECK[1]) == 8
 
 # ---------------------------------------------------------------------- EXの出し方（根を張った森）
 def _mine(g, p):
+    # 要カード「森の長老樹」も名前に「森」を含むので数える（12-25 本部：条件にもリリースにも使える）
     return [m for m in p.mz if m.face_up and m.d.eff.get('theme') == T and not m.d.extra
-            and not m.d.eff.get('token') and not m.d.eff.get('ks')]
+            and not m.d.eff.get('token')]
 
 
 def options(g, p):
